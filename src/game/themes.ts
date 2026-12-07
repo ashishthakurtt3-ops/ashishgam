@@ -51,6 +51,9 @@ export interface SceneConfig {
   sparkleColor?: string;
 }
 
+export type ShelfStyle = "cloud" | "dock" | "coral" | "crystal" | "obsidian";
+export type AmbienceKind = "meadow" | "coast" | "cave" | "abyss";
+
 export interface ChapterTheme {
   name: string;
   sky: string;
@@ -66,6 +69,9 @@ export interface ChapterTheme {
   bar: string;
   barLine: string;
   vig: string;
+  shelf: ShelfStyle;
+  darkMode: boolean;
+  ambience: AmbienceKind;
   scene: SceneConfig;
 }
 
@@ -96,12 +102,35 @@ function surfaces(uiA: string, uiB: string, line: string, vigBase: string): Surf
   };
 }
 
-type ThemeInput = Omit<ChapterTheme, "name" | keyof Surfaces> & {
+type ThemeInput = Omit<ChapterTheme, "name" | "shelf" | "darkMode" | "ambience" | keyof Surfaces> & {
   ui: [string, string, string, string]; // uiA, uiB, line, vigBase
 };
 
+function shelfFor(index: number, scene: SceneConfig): ShelfStyle {
+  if (index === 0) return "cloud";
+  if (scene.horizon === "crystals") return "crystal";
+  if (index === 1 || index === 2 || index === 6) return "dock";
+  if (scene.horizon === "reef" || index === 3 || index === 4 || index === 5 || index === 9) return "coral";
+  return "obsidian";
+}
+
+function ambienceFor(index: number, scene: SceneConfig): AmbienceKind {
+  if (index === 0) return "meadow";
+  if (index <= 2 || index === 6) return "coast";
+  if (scene.horizon === "crystals" || scene.horizon === "cavern" || index === 7 || index === 17) return "cave";
+  return "abyss";
+}
+
 function mk(i: number, o: ThemeInput): ChapterTheme {
-  return { name: CHAPTER_NAMES[i], ...surfaces(...o.ui), ...o };
+  const darkMode = i >= 10 || i === 8;
+  return {
+    name: CHAPTER_NAMES[i],
+    shelf: shelfFor(i, o.scene),
+    darkMode,
+    ambience: ambienceFor(i, o.scene),
+    ...surfaces(...o.ui),
+    ...o,
+  };
 }
 
 const W = "#ffffff";
@@ -500,6 +529,9 @@ export const THEMES: ChapterTheme[] = [
 /** The Daily Challenge world — its own golden-tide identity. */
 export const DAILY_THEME: ChapterTheme = {
   name: "Daily · Golden Tide",
+  shelf: "dock",
+  darkMode: false,
+  ambience: "coast",
   ...surfaces("#5c3a14", "#3a230c", "#271604", "#33200a"),
   sky: "radial-gradient(48rem 28rem at 72% 16%, rgba(255,235,160,0.75), transparent 60%), linear-gradient(180deg, #f5a623 0%, #f0785a 42%, #c95a72 72%, #7a3a68 100%)",
   accent: "#ffd23f",

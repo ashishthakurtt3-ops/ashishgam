@@ -1,21 +1,12 @@
 /**
  * Daily Challenge — one puzzle per calendar day, identical for every player,
- * separate from the career campaign.
- *
- * The daily deals from a FIXED, shuffled rotation of every certified
- * Hard + Super Hard puzzle (levels 151–1000, 850 boards):
- *
- *   day 0 → order[0], day 1 → order[1], … day 849 → order[849],
- *   day 850 → order[0] again — the full cycle repeats every 850 days.
- *
- * The order is a seeded shuffle — it looks random, but it is the SAME
- * sequence for every player on Earth, and because it reuses the permanent
- * level database, every daily is provably solvable and loads instantly.
+ * separate from the career campaign, with Monthly Calendar replay & shareable cards.
  */
 
 import { mulberry32, todayKey, yesterdayKey } from "./rng";
 import { getLevelDef } from "./levelDatabase";
 import { tierForLevel, type Tier } from "./difficulty";
+import { hasBridgeEnvironment } from "../utils/playgamaBridge";
 
 export interface DailyDef {
   date: string;
@@ -50,6 +41,72 @@ const ORDER: number[] = (() => {
 /** Rotation anchor — day 0 of the cycle. */
 const EPOCH_UTC = Date.UTC(2026, 0, 1);
 
+export function formatDateKey(year: number, monthIndex0: number, day: number): string {
+  const m = String(monthIndex0 + 1).padStart(2, "0");
+  const d = String(day).padStart(2, "0");
+  return `${year}-${m}-${d}`;
+}
+
+export function dateDiffDays(a: string, b: string): number {
+  if (!a || !b) return 9999;
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  if (!Number.isFinite(ay) || !Number.isFinite(by)) return 9999;
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
+}
+
+export interface CalendarCell {
+  dateKey: string;
+  day: number;
+  isToday: boolean;
+  isFuture: boolean;
+  tier: Tier;
+}
+
+export function buildCurrentMonthCalendar(today = todayKey()): {
+  label: string;
+  firstWeekday: number; // 0=Sun..6=Sat
+  cells: CalendarCell[];
+} {
+  const [y, m] = today.split("-").map(Number);
+  const monthIdx = (m || 1) - 1;
+  const year = y || new Date().getFullYear();
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const firstWeekday = new Date(year, monthIdx, 1).getDay();
+  const monthNames = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  const cells: CalendarCell[] = [];
+  for (let day = 1; day <= daysInMonth; day++) {
+    const key = formatDateKey(year, monthIdx, day);
+    cells.push({
+      dateKey: key,
+      day,
+      isToday: key === today,
+      isFuture: key > today,
+      tier: dailyTierFor(key),
+    });
+  }
+  return {
+    label: `${monthNames[monthIdx]} ${year}`,
+    firstWeekday,
+    cells,
+  };
+}
+
+export function buildDailyShareText(params: {
+  date: string;
+  stars: number;
+  moves: number;
+  par: number;
+  streak: number;
+}): string {
+  const starStr = "★".repeat(Math.max(0, Math.min(3, params.stars))) + "☆".repeat(Math.max(0, 3 - params.stars));
+  const flame = params.streak > 0 ? ` · Streak ${params.streak}` : "";
+  return `Pourfect Daily (${params.date}) · ${starStr} · ${params.moves}/${params.par} moves${flame}`;
+}
+
 function dayNumber(dateKey: string): number {
   const [y, m, d] = dateKey.split("-").map(Number);
   return Math.floor((Date.UTC(y, m - 1, d) - EPOCH_UTC) / 86400000);
@@ -73,25 +130,29 @@ export async function getDailyDef(dateKey = todayKey()): Promise<DailyDef> {
   const n = dayNumber(dateKey);
   const slot = (((n % DAILY_POOL_SIZE) + DAILY_POOL_SIZE) % DAILY_POOL_SIZE) + 1;
 
-  // pin date→id so a restart mid-day always serves the same puzzle
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (raw) {
-      const cached = JSON.parse(raw) as { date?: string; id?: number };
-      if (cached && cached.date === dateKey && Number.isFinite(cached.id)) {
-        const def = await getLevelDef(cached.id as number);
-        return toDaily(dateKey, cached.id as number, slot, def);
+  // pin today's date→id so a restart mid-day always serves the same puzzle
+  if (!hasBridgeEnvironment() && dateKey === todayKey()) {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw) as { date?: string; id?: number };
+        if (cached && cached.date === dateKey && Number.isFinite(cached.id)) {
+          const def = await getLevelDef(cached.id as number);
+          return toDaily(dateKey, cached.id as number, slot, def);
+        }
       }
+    } catch {
+      /* fall through and regenerate */
     }
-  } catch {
-    /* fall through and regenerate */
   }
 
   const def = await getLevelDef(levelId);
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ date: dateKey, id: levelId }));
-  } catch {
-    /* cache is an optimization */
+  if (!hasBridgeEnvironment() && dateKey === todayKey()) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ date: dateKey, id: levelId }));
+    } catch {
+      /* cache is an optimization */
+    }
   }
   return toDaily(dateKey, levelId, slot, def);
 }

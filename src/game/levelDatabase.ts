@@ -12,11 +12,10 @@
 import { generateLevelDef, fingerprintOf, type LevelDef } from "./levelGenerator";
 import { tierForLevel } from "./difficulty";
 import type { Deal } from "./types";
+import { hasBridgeEnvironment } from "../utils/playgamaBridge";
 
-// v6: full difficulty re-tune — tighter space, more colors/sinks, deeper
-// scrambling and an obvious-move gate per tier, so HARD/SUPER/GOD are
-// genuinely hard. Bumping the key forces every level to regenerate.
-const CACHE_KEY = "pourfect.lvlcache.v6";
+// v9: Exact-count Sawtooth Wave (3T / 147M / 350H / 500S / 500G = 1,500).
+const CACHE_KEY = "pourfect.lvlcache.v9";
 const CACHE_LIMIT = 520;
 
 interface CachedLevel {
@@ -41,6 +40,10 @@ let diskTimer: number | null = null;
 
 function loadDisk(): Record<string, CachedLevel> {
   if (disk) return disk;
+  if (hasBridgeEnvironment()) {
+    disk = {};
+    return disk;
+  }
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     disk = raw ? (JSON.parse(raw) as Record<string, CachedLevel>) : {};
@@ -57,6 +60,10 @@ function flushDisk() {
     diskTimer = null;
   }
   if (!diskDirty || !disk) return;
+  if (hasBridgeEnvironment()) {
+    diskDirty = false;
+    return;
+  }
   try {
     const keys = Object.keys(disk);
     if (keys.length > CACHE_LIMIT) {

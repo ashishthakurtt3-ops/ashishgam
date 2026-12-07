@@ -14,6 +14,7 @@ import { levelSeed, mulberry32, type Rng } from "./rng";
 import { legalMoves, solveDeal, type SolveStats } from "./solver";
 import {
   bandFor,
+  campaignProgress,
   parTarget,
   difficultyScore,
   tierForLevel,
@@ -77,12 +78,13 @@ interface Params {
 
 function paramsFor(id: number): Params {
   const tier = tierForLevel(id);
+  const t = campaignProgress(id); // 0..1 across Lv 4..1500
   switch (tier) {
     case "medium": {
-      // Gentle ramp: 4 → 6 colors, 2 spare bottles, almost no sinks.
-      const colors = id < 44 ? 4 : id < 104 ? 5 : 6;
-      const sinks = id >= 60 && id % 5 === 0 ? 1 : 0;
-      const smalls = id >= 110 && id % 6 === 0 ? 1 : 0;
+      // Relaxing breather & flow boards: 4 → 6 colors, 2 spare bottles, rare sinks
+      const colors = id < 35 ? 4 : id < 180 ? 5 : 6;
+      const sinks = id >= 60 && id % 6 === 0 ? 1 : 0;
+      const smalls = id >= 90 && id % 7 === 0 ? 1 : 0;
       return {
         colors,
         empties: 2,
@@ -92,12 +94,11 @@ function paramsFor(id: number): Params {
       };
     }
     case "hard": {
-      // 6 → 8 colors. Spare space tightens from 2 bottles to 1. Sinks appear.
-      const t = (id - 151) / 349;
-      const colors = 6 + Math.min(2, Math.floor(t * 2.5));
-      const empties = t < 0.45 ? 2 : 1;
-      const sinks = t < 0.3 ? (id % 2 === 0 ? 1 : 0) : 1 + (id % 3 === 0 ? 1 : 0);
-      const smalls = t < 0.5 ? (id % 3 === 0 ? 1 : 0) : 1;
+      // Punchy challenge boards: 5 → 8 colors scaled smoothly by campaign progress
+      const colors = id <= 60 ? 5 : 6 + Math.min(2, Math.floor(t * 2.4));
+      const empties = t < 0.35 ? 2 : 1;
+      const sinks = id < 45 ? 0 : t < 0.35 ? (id % 2 === 0 ? 1 : 0) : 1 + (id % 3 === 0 ? 1 : 0);
+      const smalls = id < 30 ? 0 : t < 0.45 ? (id % 3 === 0 ? 1 : 0) : 1;
       return {
         colors,
         empties,
@@ -107,13 +108,11 @@ function paramsFor(id: number): Params {
       };
     }
     case "super": {
-      // 8 → 9 colors. A single spare bottle, two one-way sinks and a short
-      // bottle: very little safe space, so most moves need forethought.
-      const t = (id - 501) / 499;
-      const colors = 8 + (t >= 0.5 ? 1 : 0);
-      const empties = 1;
-      const sinks = 2;
-      const smalls = 1;
+      // Mini-Boss & Boss boards: 6 → 9 colors, tighter spare space, strategic sinks
+      const colors = id <= 50 ? 6 : id <= 150 ? 7 : 8 + (t >= 0.6 ? 1 : 0);
+      const empties = id <= 80 ? 2 : 1;
+      const sinks = id < 30 ? 1 : t < 0.25 ? 1 : 2;
+      const smalls = id < 20 ? 0 : 1;
       return {
         colors,
         empties,
@@ -123,13 +122,11 @@ function paramsFor(id: number): Params {
       };
     }
     default: {
-      // god — endgame. 9 → 10 colors, a single spare, 2–3 one-way sinks and
-      // multiple short bottles: very little safe space, heavy dependencies.
-      const t = (id - 1001) / 499;
-      const colors = 9 + (t >= 0.45 ? 1 : 0);
+      // God Boss & Chapter Finales: 7 → 10 colors, tight space, high tactical depth
+      const colors = id <= 100 ? 7 : id <= 300 ? 8 : 9 + (t >= 0.7 ? 1 : 0);
       const empties = 1;
-      const sinks = 2 + (id % 2 === 0 ? 1 : 0);
-      const smalls = 2;
+      const sinks = id <= 100 ? 1 : 2 + (id % 2 === 0 && t > 0.55 ? 1 : 0);
+      const smalls = id <= 150 ? 1 : 2;
       return {
         colors,
         empties,
@@ -238,10 +235,9 @@ function buildReverseDeal(params: Params, rng: Rng, targetMoves: number): { deal
     sinksArr.push(true);
   }
 
-  // Deeper scrambling interleaves colors more thoroughly, which both lengthens
-  // the optimal solution and reduces "obvious" opening moves — the two things
-  // that make a water-sort board genuinely hard rather than just long.
-  const numSteps = Math.max(26, Math.round(targetMoves * 3) + 16);
+  // Deeper scrambling interleaves colors more thoroughly, preferring moves
+  // that break up pure-color bottles so Boss boards never start half-solved.
+  const numSteps = Math.max(30, Math.round(targetMoves * 3.2) + 18);
   let lastMove: { from: number; to: number } | null = null;
   let applied = 0;
 
@@ -249,12 +245,16 @@ function buildReverseDeal(params: Params, rng: Rng, targetMoves: number): { deal
     const moves = findReverseMoves(st, caps, sinksArr);
     if (moves.length === 0) break;
 
-    // Filter out immediate inverses
     const nonInverse = moves.filter(
       (m) => !(lastMove && m.from === lastMove.to && m.to === lastMove.from),
     );
     const pool = nonInverse.length > 0 ? nonInverse : moves;
-    const chosen = pool[Math.floor(rng() * pool.length)];
+
+    // Prefer moves that pour onto a non-empty bottle of a different color (creates interleaving)
+    // and split pure-color bottles rather than sliding whole single-color stacks around.
+    const mixing = pool.filter((m) => st[m.to].length > 0 && m.k <= 2);
+    const pickPool = mixing.length > 0 && rng() < 0.72 ? mixing : pool;
+    const chosen = pickPool[Math.floor(rng() * pickPool.length)];
 
     const units = st[chosen.from].splice(st[chosen.from].length - chosen.k, chosen.k);
     st[chosen.to].push(...units);
@@ -292,11 +292,17 @@ export function fingerprintOf(deal: Deal): string {
     .replace(/\/+/g, "/");
 }
 
-function structuralOk(deal: Deal, colors: number): boolean {
+function structuralOk(deal: Deal, colors: number, tier: Tier = "medium"): boolean {
   if (isSolved(deal)) return false;
   const nonSink = deal.filter((b) => !b.sink && b.units.length > 0);
+  const pureFull = nonSink.filter(
+    (b) => b.units.length === b.capacity && b.units.every((u) => u === b.units[0]),
+  ).length;
+  // Never deal a bottle that is already 100% completed at move 0
+  if (pureFull > 0) return false;
   const messy = nonSink.filter((b) => !b.units.every((u) => u === b.units[0])).length;
-  return messy >= Math.min(3, Math.ceil(colors * 0.6));
+  const minMessy = tier === "medium" ? Math.min(3, Math.ceil(colors * 0.6)) : Math.min(colors, Math.ceil(colors * 0.75));
+  return messy >= minMessy;
 }
 
 /**
@@ -326,14 +332,13 @@ const OBVIOUS_LIMIT: Record<string, number> = {
   god: 2,
 };
 
-/** Per-solve certification deadlines (ms), scaled by tier. The solver also
- *  enforces these, so a single certification can never run long. */
+/** Per-solve certification deadlines (ms), scaled by tier for snappy mobile dealing. */
 const SOLVE_DEADLINE: Record<string, number> = {
-  tutorial: 400,
-  medium: 700,
-  hard: 1000,
-  super: 1300,
-  god: 1600,
+  tutorial: 200,
+  medium: 260,
+  hard: 340,
+  super: 420,
+  god: 500,
 };
 
 const recentFingerprints = new Set<string>();
@@ -426,11 +431,14 @@ export async function generateLevelDef(id: number): Promise<LevelDef> {
   let bestBand: LevelDef | null = null;
   let bestCertified: LevelDef | null = null;
   let bestStructural: LevelDef | null = null;
+  const startedAt = Date.now();
+  const totalBudgetMs = tier === "god" ? 950 : tier === "super" ? 850 : 700;
 
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt > 0 && bestStructural && Date.now() - startedAt > totalBudgetMs) break;
     const attemptRng = attempt === 0 ? rng : mulberry32(levelSeed(id) + attempt * 7919);
     const built = buildReverseDeal(params, attemptRng, target);
-    if (!structuralOk(built.deal, params.colors)) continue;
+    if (!structuralOk(built.deal, params.colors, tier)) continue;
 
     const res = await solveDeal(built.deal, {
       budget: band.budget,
@@ -441,7 +449,7 @@ export async function generateLevelDef(id: number): Promise<LevelDef> {
     const certified = res.par > 0;
     const obvious = obviousOpeningMoves(built.deal);
     // relax the obvious-move ceiling on later attempts so generation can't stall
-    const hardEnough = obvious <= (attempt < 4 ? obLimit : obLimit + 2);
+    const hardEnough = obvious <= (attempt < 3 ? obLimit : obLimit + 2);
     const inBand = certified && def.par >= band.par[0] && def.par <= band.par[1];
 
     if (!bestStructural) bestStructural = def;
@@ -469,9 +477,8 @@ export async function generateLevelDef(id: number): Promise<LevelDef> {
   if (bestStructural) return bestStructural;
 
   // Final defensive fallback: structurally-validate the reverse-pour board.
-  // (Effectively unreachable — reverse-pour yields a valid board on attempt 0.)
   let fb = buildReverseDeal(params, rng, target);
-  for (let i = 1; i < 10 && !structuralOk(fb.deal, params.colors); i++) {
+  for (let i = 1; i < 10 && !structuralOk(fb.deal, params.colors, tier); i++) {
     fb = buildReverseDeal(params, mulberry32(levelSeed(id) + i * 104729), target);
   }
   return makeDef(id, tier, params, fb, {
