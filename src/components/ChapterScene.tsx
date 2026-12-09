@@ -1,10 +1,15 @@
 import { mulberry32 } from "../game/rng";
 import type { ChapterTheme, SceneConfig, ShelfStyle } from "../game/themes";
+import { GAMEPLAY_DOCK_HEIGHT_PX, LOGICAL_STAGE_HEIGHT } from "../utils/viewportLayout";
+import { NaturalCloud, type NaturalCloudVariant } from "./NaturalCloud";
 
-/* ---------- sky & underwater atmospheric layers ---------- */
+/* ---------- full-bleed 100vw sky & underwater atmospheric layers ---------- */
+
+const CLOUD_VARIANTS: readonly NaturalCloudVariant[] = ["a", "b", "c"];
 
 function Cloud({
-  top,
+  variantIndex,
+  topPx,
   scale,
   duration,
   delay,
@@ -13,7 +18,8 @@ function Cloud({
   shade,
   staticMode,
 }: {
-  top: string;
+  variantIndex: number;
+  topPx: number;
   scale: number;
   duration: number;
   delay: number;
@@ -22,38 +28,27 @@ function Cloud({
   shade: string;
   staticMode: boolean;
 }) {
+  const variant = CLOUD_VARIANTS[variantIndex % CLOUD_VARIANTS.length];
   return (
     <div
+      data-scene-cloud="true"
       className="pointer-events-none absolute left-0"
       style={{
-        top,
+        top: `${Math.round(topPx)}px`,
         animation: staticMode ? undefined : `cloud-drift ${duration}s linear ${delay}s infinite`,
-        transform: staticMode ? `translateX(${((Math.abs(delay) * 4) % 68) + 8}vw)` : undefined,
-        opacity: opacity * 0.56,
+        left: staticMode ? `${((Math.abs(delay) * 7) % 68) + 8}%` : "0px",
+        opacity: opacity * 0.72,
       }}
     >
-      <svg width={180 * scale} viewBox="0 0 220 90" aria-hidden="true">
-        {/* Soft underside shadow */}
-        <ellipse cx="110" cy="68" rx="74" ry="13" fill={shade} opacity="0.58" />
-        {/* Main painterly cloud puffs */}
-        <g fill={color}>
-          <circle cx="52" cy="54" r="22" />
-          <circle cx="84" cy="40" r="28" />
-          <circle cx="122" cy="36" r="31" />
-          <circle cx="158" cy="48" r="23" />
-          <ellipse cx="108" cy="60" rx="74" ry="19" />
-        </g>
-        {/* Warm sunlit top rim highlight */}
-        <path
-          d="M66 32 Q 86 15 110 20 Q 132 10 152 29"
-          fill="none"
-          stroke="rgba(255,255,255,0.72)"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        {/* Tinted lower belly */}
-        <ellipse cx="110" cy="65" rx="64" ry="8.5" fill={shade} opacity="0.48" />
-      </svg>
+      <NaturalCloud
+        variant={variant}
+        width={Math.round(196 * scale)}
+        topColor={color}
+        midColor={color}
+        shadeColor={shade}
+        shadowColor={shade}
+        shadowOpacity={0.14}
+      />
     </div>
   );
 }
@@ -70,7 +65,7 @@ function AuroraRibbons({
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 h-[58%] overflow-hidden" aria-hidden="true">
       <svg
-        className={`absolute -left-[12%] top-[4%] h-full w-[124%] ${staticMode ? "opacity-20" : "aurora-drift"}`}
+        className={`absolute -left-[8%] top-[4%] h-full w-[116%] ${staticMode ? "opacity-20" : "aurora-drift"}`}
         viewBox="0 0 800 360"
         preserveAspectRatio="none"
       >
@@ -105,17 +100,21 @@ function AuroraRibbons({
 function UnderwaterBubbles({
   color,
   seed,
+  bottomPx,
+  stageScale,
   staticMode,
 }: {
   color: string;
   seed: number;
+  bottomPx: number;
+  stageScale: number;
   staticMode: boolean;
 }) {
   if (staticMode) return null;
   const rng = mulberry32(seed * 733 + 29);
-  const bubbles = Array.from({ length: 10 }, () => ({
-    left: 6 + rng() * 88,
-    size: 4 + rng() * 6.5,
+  const bubbles = Array.from({ length: 14 }, () => ({
+    leftPct: 4 + rng() * 92,
+    size: (4 + rng() * 6.5) * stageScale,
     dur: 12 + rng() * 12,
     delay: -rng() * 18,
   }));
@@ -124,9 +123,10 @@ function UnderwaterBubbles({
       {bubbles.map((b, i) => (
         <div
           key={i}
-          className="scene-bubble absolute -bottom-4 rounded-full"
+          className="scene-bubble absolute rounded-full"
           style={{
-            left: `${b.left}%`,
+            left: `${b.leftPct}%`,
+            bottom: `${bottomPx}px`,
             width: b.size,
             height: b.size,
             border: `1.2px solid ${color}`,
@@ -143,17 +143,19 @@ function UnderwaterBubbles({
 function SparkleField({
   color,
   seed,
+  stageScale,
   staticMode,
 }: {
   color: string;
   seed: number;
+  stageScale: number;
   staticMode: boolean;
 }) {
   const rng = mulberry32(seed * 419 + 11);
-  const glints = Array.from({ length: 12 }, () => ({
-    x: 8 + rng() * 84,
-    y: 12 + rng() * 68,
-    size: 8 + rng() * 7,
+  const glints = Array.from({ length: 16 }, () => ({
+    xPct: 5 + rng() * 90,
+    yPct: 14 + rng() * 62,
+    size: (8 + rng() * 7) * stageScale,
     delay: rng() * 3.4,
     dur: 2.6 + rng() * 2.2,
   }));
@@ -167,8 +169,8 @@ function SparkleField({
           viewBox="-10 -10 20 20"
           className={`absolute ${staticMode ? "opacity-45" : "hero-sparkle"}`}
           style={{
-            left: `${g.x}%`,
-            top: `${g.y}%`,
+            left: `${g.xPct}%`,
+            top: `${g.yPct}%`,
             animationDelay: `${g.delay}s`,
             animationDuration: `${g.dur}s`,
           }}
@@ -184,27 +186,36 @@ function SparkleField({
 }
 
 function Balloon({
-  left,
+  leftPct,
   color,
   dark,
   duration,
   delay,
+  bottomPx,
+  stageScale,
   staticMode,
 }: {
-  left: string;
+  leftPct: number;
   color: string;
   dark: string;
   duration: number;
   delay: number;
+  bottomPx: number;
+  stageScale: number;
   staticMode: boolean;
 }) {
   if (staticMode) return null;
   return (
     <div
-      className="pointer-events-none absolute bottom-0"
-      style={{ left, animation: `balloon-rise ${duration}s linear ${delay}s infinite`, opacity: 0.36 }}
+      className="pointer-events-none absolute"
+      style={{
+        left: `${leftPct}%`,
+        bottom: `${bottomPx}px`,
+        animation: `balloon-rise ${duration}s linear ${delay}s infinite`,
+        opacity: 0.36,
+      }}
     >
-      <svg width="38" viewBox="0 0 60 115" aria-hidden="true">
+      <svg width={Math.round(38 * stageScale)} viewBox="0 0 60 115" aria-hidden="true">
         <path d="M30 64 q7 16 -3 30 q-7 10 3 16" stroke="#241030" strokeWidth="1.8" fill="none" opacity="0.42" />
         <ellipse cx="30" cy="34" rx="23" ry="29" fill={color} stroke="#241030" strokeWidth="3" />
         <path d="M23.5 61 L30 70 L36.5 61 Z" fill={dark} stroke="#241030" strokeWidth="2.4" strokeLinejoin="round" />
@@ -214,22 +225,38 @@ function Balloon({
   );
 }
 
-function Gulls({ color, staticMode }: { color: string; staticMode: boolean }) {
+function Gulls({
+  color,
+  staticMode,
+  isGameplay,
+  stageScale,
+  stageTopGap,
+}: {
+  color: string;
+  staticMode: boolean;
+  isGameplay: boolean;
+  stageScale: number;
+  stageTopGap: number;
+}) {
   if (staticMode) return null;
+  const baseTop = stageTopGap + (isGameplay ? 132 : 98) * stageScale;
   return (
     <>
       {[
-        { top: "13%", dur: 34, delay: -8, s: 0.95 },
-        { top: "21%", dur: 46, delay: -26, s: 0.68 },
-        { top: "9%", dur: 40, delay: -18, s: 0.52 },
+        { offset: 0, dur: 34, delay: -8, s: 0.95 },
+        { offset: 48, dur: 46, delay: -26, s: 0.68 },
+        { offset: 96, dur: 40, delay: -18, s: 0.52 },
       ].map((g, i) => (
         <div
           key={i}
           className="pointer-events-none absolute left-0"
-          style={{ top: g.top, animation: `cloud-drift ${g.dur}s linear ${g.delay}s infinite` }}
+          style={{
+            top: `${Math.round(baseTop + g.offset * stageScale)}px`,
+            animation: `cloud-drift ${g.dur}s linear ${g.delay}s infinite`,
+          }}
         >
           <svg
-            width={34 * g.s}
+            width={Math.round(34 * g.s * stageScale)}
             viewBox="0 0 34 14"
             style={{ animation: "gull-bob 1.6s ease-in-out infinite" }}
             aria-hidden="true"
@@ -249,12 +276,22 @@ function Gulls({ color, staticMode }: { color: string; staticMode: boolean }) {
   );
 }
 
-function Fish({ color, staticMode }: { color: string; staticMode: boolean }) {
+function Fish({
+  color,
+  staticMode,
+  stageScale,
+  stageTopGap,
+}: {
+  color: string;
+  staticMode: boolean;
+  stageScale: number;
+  stageTopGap: number;
+}) {
   if (staticMode) return null;
   const schools = [
-    { top: "30%", dur: 44, delay: -10, s: 0.95, flip: false },
-    { top: "54%", dur: 58, delay: -30, s: 1.25, flip: true },
-    { top: "70%", dur: 50, delay: -20, s: 0.78, flip: false },
+    { topPx: 252, dur: 44, delay: -10, s: 0.95, flip: false },
+    { topPx: 454, dur: 58, delay: -30, s: 1.25, flip: true },
+    { topPx: 590, dur: 50, delay: -20, s: 0.78, flip: false },
   ];
   return (
     <>
@@ -263,12 +300,12 @@ function Fish({ color, staticMode }: { color: string; staticMode: boolean }) {
           key={i}
           className="pointer-events-none absolute left-0"
           style={{
-            top: f.top,
+            top: `${Math.round(stageTopGap + f.topPx * stageScale)}px`,
             animation: `fish-swim-${f.flip ? "l" : "r"} ${f.dur}s linear ${f.delay}s infinite`,
           }}
         >
           <svg
-            width={46 * f.s}
+            width={Math.round(46 * f.s * stageScale)}
             viewBox="0 0 46 20"
             style={{
               animation: "gull-bob 2.4s ease-in-out infinite",
@@ -290,16 +327,16 @@ function Jellies({ color, staticMode }: { color: string; staticMode: boolean }) 
   return (
     <>
       {[
-        { left: "8%", top: "26%", s: 0.95, dur: 6.5, delay: 0 },
-        { left: "80%", top: "42%", s: 0.68, dur: 7.8, delay: 1.4 },
-        { left: "68%", top: "18%", s: 0.52, dur: 8.6, delay: 2.6 },
+        { leftPx: 34, topPx: 218, s: 0.95, dur: 6.5, delay: 0 },
+        { leftPx: 344, topPx: 354, s: 0.68, dur: 7.8, delay: 1.4 },
+        { leftPx: 292, topPx: 186, s: 0.52, dur: 8.6, delay: 2.6 },
       ].map((j, i) => (
         <div
           key={i}
           className="pointer-events-none absolute"
           style={{
-            left: j.left,
-            top: j.top,
+            left: `${j.leftPx}px`,
+            top: `${j.topPx}px`,
             animation: staticMode ? undefined : `jelly-bob ${j.dur}s ease-in-out ${j.delay}s infinite`,
           }}
         >
@@ -332,28 +369,42 @@ function Jellies({ color, staticMode }: { color: string; staticMode: boolean }) 
   );
 }
 
-function KelpStrands({ color, staticMode }: { color: string; staticMode: boolean }) {
+function KelpStrands({
+  color,
+  staticMode,
+  bottomPx,
+  stageScale,
+  isGameplay,
+}: {
+  color: string;
+  staticMode: boolean;
+  bottomPx: number;
+  stageScale: number;
+  isGameplay: boolean;
+}) {
+  const factor = (isGameplay ? 0.64 : 0.96) * stageScale;
   const strands = [
-    { left: "3%", h: 175, dur: 5.2, delay: 0, w: 10 },
-    { left: "13%", h: 138, dur: 6.4, delay: 0.8, w: 8.5 },
-    { left: "26%", h: 185, dur: 5.8, delay: 1.5, w: 11 },
-    { left: "62%", h: 150, dur: 6.9, delay: 0.4, w: 9.5 },
-    { left: "80%", h: 195, dur: 5.4, delay: 2.1, w: 11 },
-    { left: "91%", h: 142, dur: 6.2, delay: 1.1, w: 8.5 },
+    { leftPct: 2, h: 175, dur: 5.2, delay: 0, w: 10 },
+    { leftPct: 8, h: 138, dur: 6.4, delay: 0.8, w: 8.5 },
+    { leftPct: 16, h: 185, dur: 5.8, delay: 1.5, w: 11 },
+    { leftPct: 82, h: 150, dur: 6.9, delay: 0.4, w: 9.5 },
+    { leftPct: 90, h: 195, dur: 5.4, delay: 2.1, w: 11 },
+    { leftPct: 96, h: 142, dur: 6.2, delay: 1.1, w: 8.5 },
   ];
   return (
     <>
       {strands.map((s, i) => (
         <svg
           key={i}
-          className="pointer-events-none absolute bottom-0"
+          className="pointer-events-none absolute"
           style={{
-            left: s.left,
-            height: `min(${s.h}px, 26vh)`,
+            left: `${s.leftPct}%`,
+            bottom: `${bottomPx}px`,
+            height: `${Math.round(s.h * factor)}px`,
             transformOrigin: "50% 100%",
             animation: staticMode ? undefined : `kelp-sway ${s.dur}s ease-in-out ${s.delay}s infinite alternate`,
           }}
-          width={s.w * 3}
+          width={Math.round(s.w * 3 * stageScale)}
           viewBox="0 0 36 240"
           aria-hidden="true"
         >
@@ -379,14 +430,24 @@ function KelpStrands({ color, staticMode }: { color: string; staticMode: boolean
   );
 }
 
-function Fireflies({ color, seed, staticMode }: { color: string; seed: number; staticMode: boolean }) {
+function Fireflies({
+  color,
+  seed,
+  stageScale,
+  staticMode,
+}: {
+  color: string;
+  seed: number;
+  stageScale: number;
+  staticMode: boolean;
+}) {
   const rng = mulberry32(seed * 911 + 17);
-  const flies = Array.from({ length: 10 }, () => ({
-    x: 6 + rng() * 88,
-    y: 16 + rng() * 64,
+  const flies = Array.from({ length: 14 }, () => ({
+    xPct: 5 + rng() * 90,
+    yPct: 16 + rng() * 62,
     dur: 2.8 + rng() * 2.6,
     delay: rng() * 4,
-    s: 3 + rng() * 3.2,
+    s: (3 + rng() * 3.2) * stageScale,
   }));
   return (
     <>
@@ -395,8 +456,8 @@ function Fireflies({ color, seed, staticMode }: { color: string; seed: number; s
           key={i}
           className="pointer-events-none absolute rounded-full"
           style={{
-            left: `${f.x}%`,
-            top: `${f.y}%`,
+            left: `${f.xPct}%`,
+            top: `${f.yPct}%`,
             width: f.s,
             height: f.s,
             background: color,
@@ -410,16 +471,18 @@ function Fireflies({ color, seed, staticMode }: { color: string; seed: number; s
   );
 }
 
-function AnglerLure({ color, staticMode }: { color: string; staticMode: boolean }) {
+function AnglerLure({ color, staticMode, isGameplay }: { color: string; staticMode: boolean; isGameplay: boolean }) {
   return (
     <div
-      className="pointer-events-none absolute right-[6%] top-0"
+      className="pointer-events-none absolute"
       style={{
+        top: isGameplay ? "104px" : "-8px",
+        right: "28px",
         animation: staticMode ? undefined : "lure-sway 5.5s ease-in-out infinite",
         transformOrigin: "50% 0%",
       }}
     >
-      <svg width="106" height="215" viewBox="0 0 120 250" aria-hidden="true">
+      <svg width="100" height="205" viewBox="0 0 120 250" aria-hidden="true">
         <path d="M60 0 C 40 60, 85 110, 60 170" stroke="#2c4a58" strokeWidth="3" fill="none" opacity="0.7" />
         <circle cx="60" cy="185" r="24" fill={color} opacity="0.1" />
         <circle cx="60" cy="185" r="14" fill={color} opacity="0.22" />
@@ -431,14 +494,28 @@ function AnglerLure({ color, staticMode }: { color: string; staticMode: boolean 
   );
 }
 
-/* ---------- celestials & sky furniture ---------- */
+/* ---------- celestials locked cleanly below the 56px+44px Top HUD ---------- */
 
-function Sun({ color, low, staticMode }: { color: string; low: boolean; staticMode: boolean }) {
+function Sun({
+  color,
+  low,
+  staticMode,
+  isGameplay,
+}: {
+  color: string;
+  low: boolean;
+  staticMode: boolean;
+  isGameplay: boolean;
+}) {
   if (low) {
     return (
       <div
-        className="pointer-events-none absolute right-[6%] h-28 w-28 sm:h-36 sm:w-36"
-        style={{ top: "max(64px, 11%)" }}
+        data-celestial="sun-low"
+        className="pointer-events-none absolute h-24 w-24"
+        style={{
+          top: isGameplay ? "122px" : "16px",
+          right: "24px",
+        }}
       >
         <svg
           className={staticMode ? "absolute inset-0 h-full w-full" : "sun-breathe absolute inset-0 h-full w-full"}
@@ -472,8 +549,12 @@ function Sun({ color, low, staticMode }: { color: string; low: boolean; staticMo
   }
   return (
     <div
-      className="pointer-events-none absolute right-3 h-[84px] w-[84px] sm:right-8 sm:h-[116px] sm:w-[116px]"
-      style={{ top: "max(62px, 6.5%)" }}
+      data-celestial="sun"
+      className="pointer-events-none absolute h-[84px] w-[84px]"
+      style={{
+        top: isGameplay ? "120px" : "18px",
+        right: "24px",
+      }}
     >
       <svg
         className={staticMode ? "absolute inset-0 h-full w-full" : "sun-breathe absolute inset-0 h-full w-full"}
@@ -505,11 +586,15 @@ function Sun({ color, low, staticMode }: { color: string; low: boolean; staticMo
   );
 }
 
-function Moon({ color, left }: { color: string; left: boolean }) {
+function Moon({ color, left, isGameplay }: { color: string; left: boolean; isGameplay: boolean }) {
   return (
     <div
-      className={`pointer-events-none absolute ${left ? "left-[7%]" : "right-[7%]"}`}
-      style={{ top: "max(62px, 7%)" }}
+      data-celestial="moon"
+      className="pointer-events-none absolute h-[66px] w-[66px]"
+      style={{
+        top: isGameplay ? "120px" : "22px",
+        ...(left ? { left: "26px" } : { right: "26px" }),
+      }}
     >
       <div
         className="absolute -inset-10 rounded-full"
@@ -533,9 +618,6 @@ function Moon({ color, left }: { color: string; left: boolean }) {
   );
 }
 
-/**
- * Aspect-preserving circular starfield so stars stay razor-round on tall 9:19–9:32 mobile phones.
- */
 function Stars({ seed, staticMode }: { seed: number; staticMode: boolean }) {
   const rng = mulberry32(seed * 1337 + 5);
   const stars = Array.from({ length: 58 }, () => ({
@@ -581,7 +663,7 @@ function Stars({ seed, staticMode }: { seed: number; staticMode: boolean }) {
   );
 }
 
-/* ---------- 3-tier portrait-centered depth horizon silhouettes ---------- */
+/* ---------- 3-tier depth horizon silhouettes ---------- */
 
 const HORIZONS: Record<string, { far: string; back: string; front: string }> = {
   hills: {
@@ -637,25 +719,23 @@ function HorizonSvg({
   accent2,
   darkMode,
   staticMode,
+  isGameplay,
+  stageScale,
+  stageBottomGap,
+  vw,
 }: {
   scene: SceneConfig;
   accent: string;
   accent2: string;
   darkMode: boolean;
   staticMode: boolean;
+  isGameplay: boolean;
+  stageScale: number;
+  stageBottomGap: number;
+  vw: number;
 }) {
   const h = HORIZONS[scene.horizon];
-  // Carefully distributed so 4 props sit inside the 9:16 mobile portrait center window (x=420..780)
-  // while the outer 3 balance desktop & ultrawide screens.
-  const gumdropPos = [
-    { x: 432, y: 192 },
-    { x: 526, y: 204 },
-    { x: 676, y: 214 },
-    { x: 766, y: 220 },
-    { x: 256, y: 202 },
-    { x: 924, y: 212 },
-    { x: 1068, y: 196 },
-  ];
+  const isWide = vw >= 640;
 
   const crystalFacets = [
     { pts: "485,138 518,248 485,248" },
@@ -665,152 +745,249 @@ function HorizonSvg({
     { pts: "860,134 898,258 860,258" },
   ];
 
+  const gumdropSlots = isGameplay
+    ? isWide
+      ? [
+          { leftPct: 7, bottomPx: 6, kind: "lollipop" as const, hPx: 40 },
+          { leftPct: 19, bottomPx: 4, kind: "flower" as const, hPx: 26 },
+          { leftPct: 34, bottomPx: 6, kind: "lollipop" as const, hPx: 38 },
+          { leftPct: 66, bottomPx: 5, kind: "flower" as const, hPx: 26 },
+          { leftPct: 81, bottomPx: 6, kind: "lollipop" as const, hPx: 38 },
+          { leftPct: 93, bottomPx: 4, kind: "flower" as const, hPx: 25 },
+        ]
+      : [
+          { leftPct: 16, bottomPx: 6, kind: "lollipop" as const, hPx: 38 },
+          { leftPct: 35, bottomPx: 4, kind: "flower" as const, hPx: 25 },
+          { leftPct: 65, bottomPx: 6, kind: "lollipop" as const, hPx: 36 },
+          { leftPct: 84, bottomPx: 4, kind: "flower" as const, hPx: 24 },
+        ]
+    : isWide
+      ? [
+          { leftPct: 6, bottomPx: 22, kind: "lollipop" as const, hPx: 54 },
+          { leftPct: 17, bottomPx: 16, kind: "flower" as const, hPx: 34 },
+          { leftPct: 29, bottomPx: 18, kind: "lollipop" as const, hPx: 48 },
+          { leftPct: 71, bottomPx: 16, kind: "flower" as const, hPx: 34 },
+          { leftPct: 83, bottomPx: 20, kind: "lollipop" as const, hPx: 52 },
+          { leftPct: 94, bottomPx: 22, kind: "flower" as const, hPx: 33 },
+        ]
+      : [
+          { leftPct: 12, bottomPx: 22, kind: "lollipop" as const, hPx: 52 },
+          { leftPct: 29, bottomPx: 16, kind: "flower" as const, hPx: 34 },
+          { leftPct: 46, bottomPx: 14, kind: "lollipop" as const, hPx: 46 },
+          { leftPct: 63, bottomPx: 12, kind: "flower" as const, hPx: 32 },
+          { leftPct: 79, bottomPx: 18, kind: "lollipop" as const, hPx: 50 },
+          { leftPct: 92, bottomPx: 22, kind: "flower" as const, hPx: 33 },
+        ];
+
+  const reefFanSlots = isWide
+    ? [
+        { leftPct: 8, bottomPx: 10, s: 0.95 },
+        { leftPct: 25, bottomPx: 8, s: 0.85 },
+        { leftPct: 50, bottomPx: 8, s: 0.9 },
+        { leftPct: 75, bottomPx: 8, s: 0.85 },
+        { leftPct: 92, bottomPx: 10, s: 0.95 },
+      ]
+    : [
+        { leftPct: 17, bottomPx: 8, s: 0.9 },
+        { leftPct: 50, bottomPx: 6, s: 0.85 },
+        { leftPct: 83, bottomPx: 8, s: 0.9 },
+      ];
+
+  const bottomOffsetPx = isGameplay ? stageBottomGap + GAMEPLAY_DOCK_HEIGHT_PX * stageScale : 0;
+  const bandHeightPx = isGameplay
+    ? Math.round(108 * stageScale)
+    : Math.round(220 * stageScale + stageBottomGap);
+
   return (
-    <svg
-      className="pointer-events-none absolute inset-x-0 bottom-0 w-full overflow-visible"
-      viewBox="0 0 1200 320"
-      preserveAspectRatio="xMidYMax slice"
-      style={{ height: "clamp(124px, 34vh, 295px)" }}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="hor-far" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={scene.horizonAHi} stopOpacity={darkMode ? "0.42" : "0.52"} />
-          <stop offset="100%" stopColor={scene.horizonA} stopOpacity={darkMode ? "0.24" : "0.34"} />
-        </linearGradient>
-        <linearGradient id="hor-back" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={scene.horizonAHi} />
-          <stop offset="32%" stopColor={scene.horizonA} />
-          <stop offset="100%" stopColor={scene.horizonA} />
-        </linearGradient>
-        <linearGradient id="hor-front" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={scene.horizonBHi} />
-          <stop offset="30%" stopColor={scene.horizonB} />
-          <stop offset="100%" stopColor={scene.horizonB} />
-        </linearGradient>
-        <linearGradient id="crystal-facet" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.46" />
-          <stop offset="65%" stopColor={scene.horizonAHi} stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-        </linearGradient>
-      </defs>
+    <>
+      {/* Solid full-width ground extension beneath the Gameplay dock so zero gap ever shows */}
+      {isGameplay && (
+        <div
+          data-horizon-ground="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 w-full"
+          style={{
+            height: `${Math.ceil(bottomOffsetPx) + 2}px`,
+            background: scene.horizonB,
+          }}
+          aria-hidden="true"
+        />
+      )}
 
-      {/* Tier 1: Far atmospheric depth silhouette */}
-      <path d={h.far} fill="url(#hor-far)" />
+      {/* Full-width 100vw horizon art scaled vertically by stageScale */}
+      <div
+        data-horizon-wrap="true"
+        className="pointer-events-none absolute inset-x-0 w-full"
+        style={{
+          bottom: `${bottomOffsetPx}px`,
+          height: `${bandHeightPx}px`,
+        }}
+        aria-hidden="true"
+      >
+        <svg
+          data-horizon="true"
+          className="absolute inset-0 h-full w-full overflow-visible"
+          viewBox={isGameplay ? "0 92 1200 228" : "0 0 1200 320"}
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient id="hor-far" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={scene.horizonAHi} stopOpacity={darkMode ? "0.42" : "0.52"} />
+              <stop offset="100%" stopColor={scene.horizonA} stopOpacity={darkMode ? "0.24" : "0.34"} />
+            </linearGradient>
+            <linearGradient id="hor-back" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={scene.horizonAHi} />
+              <stop offset="32%" stopColor={scene.horizonA} />
+              <stop offset="100%" stopColor={scene.horizonA} />
+            </linearGradient>
+            <linearGradient id="hor-front" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={scene.horizonBHi} />
+              <stop offset="30%" stopColor={scene.horizonB} />
+              <stop offset="100%" stopColor={scene.horizonB} />
+            </linearGradient>
+            <linearGradient id="crystal-facet" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.46" />
+              <stop offset="65%" stopColor={scene.horizonAHi} stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </linearGradient>
+          </defs>
 
-      {/* Tier 2: Mid-ground gradient terrain + soft top rim */}
-      <path d={h.back} fill="url(#hor-back)" />
-      <path
-        d={h.back}
-        fill="none"
-        stroke={darkMode ? accent : scene.horizonAHi}
-        strokeWidth={darkMode ? "4.5" : "6.5"}
-        strokeLinecap="round"
-        opacity={darkMode ? "0.38" : "0.62"}
-      />
+          <path d={h.far} fill="url(#hor-far)" />
+          <path d={h.back} fill="url(#hor-back)" />
+          <path
+            d={h.back}
+            fill="none"
+            stroke={darkMode ? accent : scene.horizonAHi}
+            strokeWidth={darkMode ? "2.2" : "3"}
+            vectorEffect="non-scaling-stroke"
+            strokeLinecap="round"
+            opacity={darkMode ? "0.38" : "0.62"}
+          />
 
-      {/* Faceted specular bevels on crystal spires */}
-      {scene.horizon === "crystals" &&
-        crystalFacets.map((f, i) => <polygon key={i} points={f.pts} fill="url(#crystal-facet)" />)}
+          {scene.horizon === "crystals" &&
+            crystalFacets.map((f, i) => <polygon key={i} points={f.pts} fill="url(#crystal-facet)" />)}
 
-      {/* Shimmering sun reflection ripples on coastal wave worlds */}
-      {scene.horizon === "waves" && (
-        <g opacity="0.68">
-          {[
-            { cx: 615, cy: 234, rx: 46, d: "0s" },
-            { cx: 602, cy: 254, rx: 62, d: "0.9s" },
-            { cx: 628, cy: 274, rx: 38, d: "1.8s" },
-            { cx: 488, cy: 244, rx: 32, d: "1.3s" },
-            { cx: 742, cy: 248, rx: 34, d: "2.1s" },
-          ].map((r, i) => (
-            <ellipse
+          {scene.horizon === "waves" && (
+            <g opacity="0.68">
+              {[
+                { cx: 615, cy: 234, rx: 46, d: "0s" },
+                { cx: 602, cy: 254, rx: 62, d: "0.9s" },
+                { cx: 628, cy: 274, rx: 38, d: "1.8s" },
+                { cx: 320, cy: 244, rx: 36, d: "1.3s" },
+                { cx: 880, cy: 248, rx: 38, d: "2.1s" },
+              ].map((r, i) => (
+                <ellipse
+                  key={i}
+                  cx={r.cx}
+                  cy={r.cy}
+                  rx={r.rx}
+                  ry="3.2"
+                  fill={scene.celestial === "sunLow" ? accent2 : "#ffffff"}
+                  className={staticMode ? undefined : "water-glint"}
+                  style={staticMode ? { opacity: 0.42 } : { animationDelay: r.d }}
+                />
+              ))}
+            </g>
+          )}
+
+          <path d={h.front} fill="url(#hor-front)" />
+          <path
+            d={h.front}
+            fill="none"
+            stroke={scene.horizonBHi}
+            strokeWidth="3.2"
+            vectorEffect="non-scaling-stroke"
+            strokeLinecap="round"
+            opacity={darkMode ? "0.42" : "0.68"}
+          />
+        </svg>
+
+        {scene.horizon === "reef" &&
+          reefFanSlots.map((c, i) => (
+            <svg
               key={i}
-              cx={r.cx}
-              cy={r.cy}
-              rx={r.rx}
-              ry="3.2"
-              fill={scene.celestial === "sunLow" ? accent2 : "#ffffff"}
-              className={staticMode ? undefined : "water-glint"}
-              style={staticMode ? { opacity: 0.42 } : { animationDelay: r.d }}
-            />
-          ))}
-        </g>
-      )}
-
-      {/* Tier 3: Foreground grounded contour + luminous top rim */}
-      <path d={h.front} fill="url(#hor-front)" />
-      <path
-        d={h.front}
-        fill="none"
-        stroke={scene.horizonBHi}
-        strokeWidth="7"
-        strokeLinecap="round"
-        opacity={darkMode ? "0.42" : "0.68"}
-      />
-
-      {/* Delicate reef sea-fans grounded low along coral shelves */}
-      {scene.horizon === "reef" && (
-        <g opacity="0.48" stroke={accent2} strokeWidth="2.8" fill="none" strokeLinecap="round">
-          {[
-            { x: 468, y: 264, s: 0.9 },
-            { x: 608, y: 276, s: 1.05 },
-            { x: 742, y: 262, s: 0.85 },
-          ].map((c, i) => (
-            <g key={i} transform={`translate(${c.x} ${c.y}) scale(${c.s})`}>
+              data-horizon-prop="reef-fan"
+              className="absolute -translate-x-1/2"
+              style={{
+                left: `${c.leftPct}%`,
+                bottom: `${Math.round(c.bottomPx * stageScale)}px`,
+                height: `${Math.round(36 * c.s * stageScale)}px`,
+                width: `${Math.round(40 * c.s * stageScale)}px`,
+              }}
+              viewBox="-22 -36 44 38"
+              fill="none"
+              stroke={accent2}
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              opacity="0.52"
+            >
               <path d="M0 0 C -2 -14 -10 -22 -16 -28 M0 -6 C 2 -18 10 -24 15 -30 M0 -10 L 0 -32" />
-            </g>
+            </svg>
           ))}
-        </g>
-      )}
 
-      {/* Candy meadow lollipops & wildflowers (anchored low, swaying softly in breeze) */}
-      {scene.gumdrops?.map((gdot, i) => {
-        const p = gumdropPos[i];
-        if (!p) return null;
-        const s = i % 2 === 0 ? 0.96 : 0.84;
-        return (
-          <g key={i} transform={`translate(${p.x} ${p.y}) scale(${s})`}>
-            <g className={staticMode ? undefined : "flora-sway"} style={{ animationDelay: `${i * 0.55}s` }}>
-              {i % 2 === 0 ? (
-                <g>
-                  <ellipse cx="0" cy="2" rx="8" ry="2.6" fill="rgba(46,12,50,0.16)" />
-                  <rect x="-1.7" y="-29" width="3.4" height="30" rx="1.7" fill="#fdf3f7" stroke="#241030" strokeWidth="1.5" />
-                  <circle cx="0" cy="-38" r="10.8" fill={gdot.c} stroke="#241030" strokeWidth="2.3" />
-                  <path
-                    d="M 5.8 -38 A 5.8 5.8 0 1 1 -5.8 -38 A 3.8 3.8 0 1 1 2 -38 A 1.8 1.8 0 1 1 -1.8 -38"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.82)"
-                    strokeWidth="2.1"
-                    strokeLinecap="round"
-                  />
-                  <circle cx="-3.8" cy="-42.2" r="1.9" fill="rgba(255,255,255,0.88)" />
-                </g>
-              ) : (
-                <g>
-                  <ellipse cx="0" cy="1.5" rx="6.5" ry="2.2" fill="rgba(46,12,50,0.14)" />
-                  <path d="M0 0 C -1.5 -8 1.5 -15 0 -21" stroke="#2f9e58" strokeWidth="2.6" fill="none" strokeLinecap="round" />
-                  <path d="M0 -9 C -5 -11 -8 -8 -9 -5 C -5 -4 -2 -6 0 -9 Z" fill="#3fae62" stroke="#241030" strokeWidth="1.2" />
-                  {Array.from({ length: 6 }, (_, k) => (
-                    <ellipse
-                      key={k}
-                      cx="0"
-                      cy="-31"
-                      rx="3.5"
-                      ry="5.4"
-                      fill={gdot.c}
-                      stroke="#241030"
-                      strokeWidth="1.4"
-                      transform={`rotate(${k * 60} 0 -25)`}
-                    />
-                  ))}
-                  <circle cx="0" cy="-25" r="3.6" fill="#ffd23f" stroke="#241030" strokeWidth="1.4" />
-                </g>
-              )}
-            </g>
-          </g>
-        );
-      })}
-    </svg>
+        {scene.gumdrops &&
+          gumdropSlots.map((slot, i) => {
+            const gdot = scene.gumdrops![i % scene.gumdrops!.length];
+            const isLollipop = slot.kind === "lollipop";
+            const hPx = Math.round(slot.hPx * stageScale);
+            const wPx = Math.round(hPx * 0.65);
+            return (
+              <div
+                key={i}
+                data-horizon-prop={slot.kind}
+                className="absolute -translate-x-1/2"
+                style={{
+                  left: `${slot.leftPct}%`,
+                  bottom: `${Math.round(slot.bottomPx * stageScale)}px`,
+                  width: `${wPx}px`,
+                  height: `${hPx}px`,
+                }}
+              >
+                <svg
+                  className={staticMode ? "h-full w-full overflow-visible" : "flora-sway h-full w-full overflow-visible"}
+                  style={staticMode ? undefined : { animationDelay: `${i * 0.55}s` }}
+                  viewBox={isLollipop ? "-16 -52 32 56" : "-15 -40 30 44"}
+                >
+                  {isLollipop ? (
+                    <g>
+                      <ellipse cx="0" cy="2" rx="8" ry="2.6" fill="rgba(46,12,50,0.16)" />
+                      <rect x="-1.7" y="-29" width="3.4" height="30" rx="1.7" fill="#fdf3f7" stroke="#241030" strokeWidth="1.5" />
+                      <circle cx="0" cy="-38" r="10.8" fill={gdot.c} stroke="#241030" strokeWidth="2.3" />
+                      <path
+                        d="M 5.8 -38 A 5.8 5.8 0 1 1 -5.8 -38 A 3.8 3.8 0 1 1 2 -38 A 1.8 1.8 0 1 1 -1.8 -38"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.82)"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="-3.8" cy="-42.2" r="1.9" fill="rgba(255,255,255,0.88)" />
+                    </g>
+                  ) : (
+                    <g>
+                      <ellipse cx="0" cy="1.5" rx="6.5" ry="2.2" fill="rgba(46,12,50,0.14)" />
+                      <path d="M0 0 C -1.5 -8 1.5 -15 0 -21" stroke="#2f9e58" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+                      <path d="M0 -9 C -5 -11 -8 -8 -9 -5 C -5 -4 -2 -6 0 -9 Z" fill="#3fae62" stroke="#241030" strokeWidth="1.2" />
+                      {Array.from({ length: 6 }, (_, k) => (
+                        <ellipse
+                          key={k}
+                          cx="0"
+                          cy="-31"
+                          rx="3.5"
+                          ry="5.4"
+                          fill={gdot.c}
+                          stroke="#241030"
+                          strokeWidth="1.4"
+                          transform={`rotate(${k * 60} 0 -25)`}
+                        />
+                      ))}
+                      <circle cx="0" cy="-25" r="3.6" fill="#ffd23f" stroke="#241030" strokeWidth="1.4" />
+                    </g>
+                  )}
+                </svg>
+              </div>
+            );
+          })}
+      </div>
+    </>
   );
 }
 
@@ -819,7 +996,7 @@ function HorizonSvg({
 export function BiomeShelf({ style, accent }: { style: ShelfStyle; accent: string }) {
   if (style === "dock") {
     return (
-      <div className="pointer-events-none flex w-full max-w-xl flex-col items-center">
+      <div data-biome-shelf="true" className="pointer-events-none flex w-full flex-col items-center">
         <div
           className="h-2.5 w-[82%] rounded-full border-2 border-[#382010]"
           style={{
@@ -832,7 +1009,7 @@ export function BiomeShelf({ style, accent }: { style: ShelfStyle; accent: strin
   }
   if (style === "coral") {
     return (
-      <div className="pointer-events-none flex w-full max-w-xl flex-col items-center">
+      <div data-biome-shelf="true" className="pointer-events-none flex w-full flex-col items-center">
         <div
           className="h-2.5 w-[82%] rounded-full border-2"
           style={{
@@ -846,7 +1023,7 @@ export function BiomeShelf({ style, accent }: { style: ShelfStyle; accent: strin
   }
   if (style === "crystal") {
     return (
-      <div className="pointer-events-none flex w-full max-w-xl flex-col items-center">
+      <div data-biome-shelf="true" className="pointer-events-none flex w-full flex-col items-center">
         <div
           className="h-2.5 w-[82%] rounded-full border-2"
           style={{
@@ -861,7 +1038,7 @@ export function BiomeShelf({ style, accent }: { style: ShelfStyle; accent: strin
   }
   if (style === "obsidian") {
     return (
-      <div className="pointer-events-none flex w-full max-w-xl flex-col items-center">
+      <div data-biome-shelf="true" className="pointer-events-none flex w-full flex-col items-center">
         <div
           className="h-2.5 w-[82%] rounded-full border-2"
           style={{
@@ -873,24 +1050,31 @@ export function BiomeShelf({ style, accent }: { style: ShelfStyle; accent: strin
       </div>
     );
   }
-  // cloud shelf (Chapter 1 Candy Meadow)
   return (
-    <div className="pointer-events-none flex w-full max-w-xl flex-col items-center">
+    <div data-biome-shelf="true" className="pointer-events-none flex w-full flex-col items-center">
       <div className="h-2.5 w-[78%] rounded-full bg-white/46 shadow-[0_5px_12px_rgba(32,12,48,0.14),inset_0_1px_0_rgba(255,255,255,0.75)]" />
     </div>
   );
 }
 
-/* ---------- the whole mobile-first atmospheric scene ---------- */
+/* ---------- full-bleed 100vw "Expand" scenic backdrop (hills, grass, ground, clouds, stars, ambiance) ---------- */
 
-export default function ChapterScene({
+export function ChapterHorizonBackdrop({
   theme,
   seed,
   reducedMotion = false,
+  isGameplay = false,
+  scale,
+  vw,
+  vh,
 }: {
   theme: ChapterTheme;
   seed: number;
   reducedMotion?: boolean;
+  isGameplay?: boolean;
+  scale: number;
+  vw: number;
+  vh: number;
 }) {
   const s = theme.scene;
   const isUnderwater =
@@ -902,26 +1086,162 @@ export default function ChapterScene({
   const isEmberWorld = s.particles.kind === "ember";
   const showSparkles = Boolean(s.sparkles || s.horizon === "crystals");
 
+  const stageBottomGap = Math.max(0, (vh - LOGICAL_STAGE_HEIGHT * scale) / 2);
+  const stageTopGap = stageBottomGap;
+  const dockOffsetPx = isGameplay ? stageBottomGap + GAMEPLAY_DOCK_HEIGHT_PX * scale : 0;
+
   return (
     <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-      {/* Crisp aspect-safe starfield */}
       {s.stars && <Stars seed={seed} staticMode={reducedMotion} />}
 
-      {/* Soft bioluminescent aurora wash on dark & deep biomes */}
       {theme.darkMode && (
         <AuroraRibbons accent={theme.accent} accent2={theme.accent2} staticMode={reducedMotion} />
       )}
 
-      {/* Celestials */}
-      {s.celestial === "sun" && <Sun color={s.celestialColor} low={false} staticMode={reducedMotion} />}
-      {s.celestial === "sunLow" && <Sun color={s.celestialColor} low staticMode={reducedMotion} />}
-      {s.celestial === "moon" && <Moon color={s.celestialColor} left={!!s.moonLeft} />}
+      {s.clouds &&
+        Array.from({ length: s.clouds.count }, (_, i) => (
+          <Cloud
+            key={i}
+            variantIndex={i}
+            topPx={stageTopGap + ((isGameplay ? 102 : 76) + i * 44) * scale}
+            scale={(1.02 - i * 0.17) * scale}
+            duration={88 + i * 28}
+            delay={-(18 + i * 26)}
+            opacity={s.clouds!.opacity - i * 0.1}
+            color={s.clouds!.color}
+            shade={s.clouds!.shade}
+            staticMode={reducedMotion}
+          />
+        ))}
 
-      {/* Feathered volumetric sunlight / underwater caustic shafts */}
+      <div
+        className="pointer-events-none absolute inset-x-0"
+        style={{
+          bottom: `${dockOffsetPx + 24 * scale}px`,
+          height: `${Math.round(230 * scale)}px`,
+          background: isEmberWorld
+            ? `radial-gradient(85% 90% at 50% 100%, ${theme.accent}42 0%, transparent 72%)`
+            : theme.darkMode
+              ? `radial-gradient(90% 88% at 50% 100%, ${theme.accent}24 0%, transparent 74%)`
+              : `radial-gradient(95% 88% at 50% 100%, ${s.horizonAHi}48 0%, transparent 76%)`,
+        }}
+      />
+
+      {isUnderwater && (
+        <UnderwaterBubbles
+          color={theme.darkMode ? theme.accent : "#ffffff"}
+          seed={seed}
+          bottomPx={dockOffsetPx}
+          stageScale={scale}
+          staticMode={reducedMotion}
+        />
+      )}
+
+      {showSparkles && (
+        <SparkleField
+          color={s.sparkleColor ?? theme.accent2}
+          seed={seed}
+          stageScale={scale}
+          staticMode={reducedMotion}
+        />
+      )}
+
+      {s.deco === "balloons" && (
+        <>
+          <Balloon
+            leftPct={vw >= 640 ? 12 : 4}
+            color="#ff5ea8"
+            dark="#c22f72"
+            duration={58}
+            delay={-14}
+            bottomPx={dockOffsetPx}
+            stageScale={scale}
+            staticMode={reducedMotion}
+          />
+          <Balloon
+            leftPct={vw >= 640 ? 86 : 86}
+            color="#a4e63d"
+            dark="#6aa312"
+            duration={70}
+            delay={-40}
+            bottomPx={dockOffsetPx}
+            stageScale={scale}
+            staticMode={reducedMotion}
+          />
+        </>
+      )}
+      {s.deco === "gulls" && (
+        <Gulls
+          color={s.decoColor}
+          staticMode={reducedMotion}
+          isGameplay={isGameplay}
+          stageScale={scale}
+          stageTopGap={stageTopGap}
+        />
+      )}
+      {s.deco === "fish" && (
+        <Fish color={s.decoColor} staticMode={reducedMotion} stageScale={scale} stageTopGap={stageTopGap} />
+      )}
+      {s.deco === "kelp" && (
+        <KelpStrands
+          color={s.decoColor}
+          staticMode={reducedMotion}
+          bottomPx={dockOffsetPx}
+          stageScale={scale}
+          isGameplay={isGameplay}
+        />
+      )}
+      {s.deco === "fireflies" && (
+        <Fireflies color={s.decoColor} seed={seed} stageScale={scale} staticMode={reducedMotion} />
+      )}
+
+      <HorizonSvg
+        scene={s}
+        accent={theme.accent}
+        accent2={theme.accent2}
+        darkMode={theme.darkMode}
+        staticMode={reducedMotion}
+        isGameplay={isGameplay}
+        stageScale={scale}
+        stageBottomGap={stageBottomGap}
+        vw={vw}
+      />
+
+      {s.flash && !reducedMotion && <div className="storm-flash absolute inset-0 bg-white" />}
+    </div>
+  );
+}
+
+/* ---------- stage-centered focal celestials & beams (unclipped inside 430x844) ---------- */
+
+export default function ChapterScene({
+  theme,
+  reducedMotion = false,
+  isGameplay = false,
+}: {
+  theme: ChapterTheme;
+  seed?: number;
+  reducedMotion?: boolean;
+  isGameplay?: boolean;
+}) {
+  const s = theme.scene;
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-0 overflow-visible">
+      {s.celestial === "sun" && (
+        <Sun color={s.celestialColor} low={false} staticMode={reducedMotion} isGameplay={isGameplay} />
+      )}
+      {s.celestial === "sunLow" && (
+        <Sun color={s.celestialColor} low staticMode={reducedMotion} isGameplay={isGameplay} />
+      )}
+      {s.celestial === "moon" && (
+        <Moon color={s.celestialColor} left={!!s.moonLeft} isGameplay={isGameplay} />
+      )}
+
       {s.beams && (
         <>
           <div
-            className="absolute left-[6%] top-[-18%] h-[78%] w-28"
+            className="absolute left-[26px] -top-[152px] h-[658px] w-28"
             style={{
               background: `linear-gradient(90deg, transparent 0%, ${s.beams.color} 48%, transparent 100%)`,
               maskImage: "linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.45) 58%, transparent 100%)",
@@ -932,7 +1252,7 @@ export default function ChapterScene({
             }}
           />
           <div
-            className="absolute left-[42%] top-[-20%] h-[72%] w-24"
+            className="absolute left-[180px] -top-[168px] h-[608px] w-24"
             style={{
               background: `linear-gradient(90deg, transparent 0%, ${s.beams.color} 50%, transparent 100%)`,
               maskImage: "linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, transparent 100%)",
@@ -943,7 +1263,7 @@ export default function ChapterScene({
             }}
           />
           <div
-            className="absolute right-[10%] top-[-18%] h-[68%] w-20"
+            className="absolute right-[42px] -top-[152px] h-[574px] w-20"
             style={{
               background: `linear-gradient(90deg, transparent 0%, ${s.beams.color} 50%, transparent 100%)`,
               maskImage: "linear-gradient(180deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.4) 55%, transparent 100%)",
@@ -956,77 +1276,8 @@ export default function ChapterScene({
         </>
       )}
 
-      {/* Multi-puff painterly clouds in upper sky */}
-      {s.clouds &&
-        Array.from({ length: s.clouds.count }, (_, i) => (
-          <Cloud
-            key={i}
-            top={`${6 + i * 8}%`}
-            scale={1.06 - i * 0.2}
-            duration={88 + i * 28}
-            delay={-(18 + i * 26)}
-            opacity={s.clouds!.opacity - i * 0.1}
-            color={s.clouds!.color}
-            shade={s.clouds!.shade}
-            staticMode={reducedMotion}
-          />
-        ))}
-
-      {/* Subtle atmospheric horizon mist glow bridging tall portrait sky to terrain */}
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-[10%] h-[30%]"
-        style={{
-          background: isEmberWorld
-            ? `radial-gradient(85% 90% at 50% 100%, ${theme.accent}42 0%, transparent 72%)`
-            : theme.darkMode
-              ? `radial-gradient(90% 88% at 50% 100%, ${theme.accent}24 0%, transparent 74%)`
-              : `radial-gradient(95% 88% at 50% 100%, ${s.horizonAHi}48 0%, transparent 76%)`,
-        }}
-      />
-
-      {/* Ambient underwater pearl bubbles */}
-      {isUnderwater && (
-        <UnderwaterBubbles
-          color={theme.darkMode ? theme.accent : "#ffffff"}
-          seed={seed}
-          staticMode={reducedMotion}
-        />
-      )}
-
-      {/* Crystal / vault twinkling mineral glints */}
-      {showSparkles && (
-        <SparkleField
-          color={s.sparkleColor ?? theme.accent2}
-          seed={seed}
-          staticMode={reducedMotion}
-        />
-      )}
-
-      {/* Biome-specific ambient wildlife / props */}
-      {s.deco === "balloons" && (
-        <>
-          <Balloon left="2%" color="#ff5ea8" dark="#c22f72" duration={58} delay={-14} staticMode={reducedMotion} />
-          <Balloon left="91%" color="#a4e63d" dark="#6aa312" duration={70} delay={-40} staticMode={reducedMotion} />
-        </>
-      )}
-      {s.deco === "gulls" && <Gulls color={s.decoColor} staticMode={reducedMotion} />}
-      {s.deco === "fish" && <Fish color={s.decoColor} staticMode={reducedMotion} />}
       {s.deco === "jellies" && <Jellies color={s.decoColor} staticMode={reducedMotion} />}
-      {s.deco === "kelp" && <KelpStrands color={s.decoColor} staticMode={reducedMotion} />}
-      {s.deco === "fireflies" && <Fireflies color={s.decoColor} seed={seed} staticMode={reducedMotion} />}
-      {s.deco === "lure" && <AnglerLure color={s.decoColor} staticMode={reducedMotion} />}
-
-      {/* 3-tier portrait-centered depth horizon */}
-      <HorizonSvg
-        scene={s}
-        accent={theme.accent}
-        accent2={theme.accent2}
-        darkMode={theme.darkMode}
-        staticMode={reducedMotion}
-      />
-
-      {/* Lightning flash on storm shelves (respects reducedMotion) */}
-      {s.flash && !reducedMotion && <div className="storm-flash absolute inset-0 bg-white" />}
+      {s.deco === "lure" && <AnglerLure color={s.decoColor} staticMode={reducedMotion} isGameplay={isGameplay} />}
     </div>
   );
 }

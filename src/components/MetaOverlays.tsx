@@ -39,14 +39,12 @@ const PREVIEW_BOTTLE: BottleData = {
   id: 901,
   capacity: 4,
   units: [5, 5, 5, 5],
-  sink: false,
 };
 
 const PREVIEW_MIXED: BottleData = {
   id: 902,
   capacity: 4,
   units: [0, 2, 4, 8],
-  sink: false,
 };
 
 export function CosmeticsOverlay({
@@ -65,12 +63,71 @@ export function CosmeticsOverlay({
   const [tab, setTab] = useState<"shape" | "liquid" | "cap">("shape");
   const stars = useMemo(() => totalStarsEarned(progress), [progress]);
 
+  const renderItems = () => (
+    <>
+      {tab === "shape" &&
+        BOTTLE_SHAPES.map((item) => {
+          const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
+          const active = cosmetics.shape === item.id;
+          return (
+            <CosmeticRow
+              key={item.id}
+              name={item.name}
+              desc={item.desc}
+              swatch={item.swatch}
+              accent={item.accent}
+              starsRequired={item.starsRequired}
+              unlocked={unlocked}
+              active={active}
+              onSelect={() => onChange({ ...cosmetics, shape: item.id as BottleShapeId })}
+            />
+          );
+        })}
+      {tab === "liquid" &&
+        LIQUID_STYLES.map((item) => {
+          const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
+          const active = cosmetics.liquid === item.id;
+          return (
+            <CosmeticRow
+              key={item.id}
+              name={item.name}
+              desc={item.desc}
+              swatch={item.swatch}
+              accent={item.accent}
+              starsRequired={item.starsRequired}
+              unlocked={unlocked}
+              active={active}
+              onSelect={() => onChange({ ...cosmetics, liquid: item.id as LiquidStyleId })}
+            />
+          );
+        })}
+      {tab === "cap" &&
+        CAP_STYLES.map((item) => {
+          const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
+          const active = cosmetics.cap === item.id;
+          return (
+            <CosmeticRow
+              key={item.id}
+              name={item.name}
+              desc={item.desc}
+              swatch={item.swatch}
+              accent={item.accent}
+              starsRequired={item.starsRequired}
+              unlocked={unlocked}
+              active={active}
+              onSelect={() => onChange({ ...cosmetics, cap: item.id as CapStyleId })}
+            />
+          );
+        })}
+    </>
+  );
+
   return (
     <BottomSheet onClose={onClose} zIndexClass="z-40">
       <div data-modal="cosmetics" className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-[clamp(1.25rem,5.2cqw,1.6rem)] leading-none text-foam">
+            <h2 className="font-display text-2xl leading-none text-foam">
               Style <span className="text-sun">Studio</span>
             </h2>
             <p className="mt-1 text-xs font-bold text-fog/80 tabular-nums">
@@ -131,60 +188,7 @@ export function CosmeticsOverlay({
 
         {/* Items */}
         <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
-          {tab === "shape" &&
-            BOTTLE_SHAPES.map((item) => {
-              const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
-              const active = cosmetics.shape === item.id;
-              return (
-                <CosmeticRow
-                  key={item.id}
-                  name={item.name}
-                  desc={item.desc}
-                  swatch={item.swatch}
-                  accent={item.accent}
-                  starsRequired={item.starsRequired}
-                  unlocked={unlocked}
-                  active={active}
-                  onSelect={() => onChange({ ...cosmetics, shape: item.id as BottleShapeId })}
-                />
-              );
-            })}
-          {tab === "liquid" &&
-            LIQUID_STYLES.map((item) => {
-              const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
-              const active = cosmetics.liquid === item.id;
-              return (
-                <CosmeticRow
-                  key={item.id}
-                  name={item.name}
-                  desc={item.desc}
-                  swatch={item.swatch}
-                  accent={item.accent}
-                  starsRequired={item.starsRequired}
-                  unlocked={unlocked}
-                  active={active}
-                  onSelect={() => onChange({ ...cosmetics, liquid: item.id as LiquidStyleId })}
-                />
-              );
-            })}
-          {tab === "cap" &&
-            CAP_STYLES.map((item) => {
-              const unlocked = isCosmeticUnlocked(item.starsRequired, stars);
-              const active = cosmetics.cap === item.id;
-              return (
-                <CosmeticRow
-                  key={item.id}
-                  name={item.name}
-                  desc={item.desc}
-                  swatch={item.swatch}
-                  accent={item.accent}
-                  starsRequired={item.starsRequired}
-                  unlocked={unlocked}
-                  active={active}
-                  onSelect={() => onChange({ ...cosmetics, cap: item.id as CapStyleId })}
-                />
-              );
-            })}
+          {renderItems()}
         </div>
       </div>
     </BottomSheet>
@@ -215,25 +219,25 @@ function CosmeticRow({
       type="button"
       disabled={!unlocked}
       onClick={onSelect}
-      className={`chip flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors ${
+      className={`chip flex min-h-[54px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
         active ? "ring-2 ring-sun" : ""
       } ${!unlocked ? "cursor-not-allowed opacity-65" : "hover:brightness-110"}`}
     >
       <span
-        className="h-9 w-9 shrink-0 rounded-xl border-2 border-[#1c0925]"
+        className="h-8 w-8 shrink-0 rounded-lg border-2 border-[#1c0925]"
         style={{ background: `linear-gradient(135deg, ${swatch}, ${accent})` }}
       />
       <span className="min-w-0 flex-1">
-        <span className="font-display block truncate text-sm text-foam">{name}</span>
+        <span className="font-display block truncate text-[13px] text-foam">{name}</span>
         <span className="block truncate text-[11px] font-semibold text-fog/75">{desc}</span>
       </span>
       {active ? (
-        <span className="shrink-0 font-display text-xs text-mint">Equipped</span>
+        <span className="shrink-0 font-display text-[11px] text-mint">Equipped</span>
       ) : unlocked ? (
-        <span className="shrink-0 font-display text-xs text-sun">Equip</span>
+        <span className="shrink-0 font-display text-[11px] text-sun">Equip</span>
       ) : (
-        <span className="flex shrink-0 items-center gap-1 font-display text-xs text-fog/70 tabular-nums">
-          <LockIcon className="h-3.5 w-3.5" />★ {starsRequired}
+        <span className="flex shrink-0 items-center gap-1 font-display text-[11px] text-fog/70 tabular-nums">
+          <LockIcon className="h-3 w-3" />★ {starsRequired}
         </span>
       )}
     </button>
@@ -261,11 +265,11 @@ export function DailyCalendarOverlay({
   return (
     <BottomSheet onClose={onClose} zIndexClass="z-40">
       <div data-modal="daily-calendar" className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FlameIcon className="h-6 w-6" />
             <div>
-              <h2 className="font-display text-[clamp(1.2rem,5cqw,1.5rem)] leading-none text-foam">
+              <h2 className="font-display text-[22px] leading-none text-foam">
                 Daily <span className="text-sun">Calendar</span>
               </h2>
               <p className="mt-0.5 text-[11px] font-bold text-fog/80">{cal.label}</p>
@@ -274,7 +278,7 @@ export function DailyCalendarOverlay({
           <CloseButton onClick={onClose} />
         </div>
 
-        {/* Summary metrics (unboxed clean metadata row) */}
+        {/* Summary metrics */}
         <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-black/20 px-3 py-2.5 text-center tabular-nums">
           <div>
             <div className="text-[10px] font-bold text-fog/65">Streak</div>
@@ -292,14 +296,12 @@ export function DailyCalendarOverlay({
           </div>
         </div>
 
-        {/* Weekday headers */}
         <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-fog/55">
           {["S", "M", "T", "W", "T", "F", "S"].map((w, i) => (
             <span key={i}>{w}</span>
           ))}
         </div>
 
-        {/* Calendar grid */}
         <div className="mt-1.5 grid grid-cols-7 gap-1 overflow-y-auto">
           {Array.from({ length: cal.firstWeekday }, (_, i) => (
             <div key={`pad-${i}`} />
@@ -323,7 +325,9 @@ export function DailyCalendarOverlay({
                         : "border-white/15 bg-white/5 text-foam/85 hover:scale-105"
                 }`}
               >
-                <span className="font-display text-xs leading-none tabular-nums">{cell.day}</span>
+                <span className="font-display text-xs leading-none tabular-nums">
+                  {cell.day}
+                </span>
                 {rec ? (
                   <MiniStars count={rec.stars} size={7} />
                 ) : !cell.isFuture ? (
@@ -338,7 +342,7 @@ export function DailyCalendarOverlay({
         </div>
 
         <p className="mt-2.5 text-center text-[11px] font-semibold text-fog/70">
-          Tap any past day this month to play it. Streak freezes protect a missed day automatically.
+          Tap any past day this month to play it. First clear awards +1 Hint; freezes protect a missed day.
         </p>
 
         <div className="mt-3 flex gap-2">
@@ -374,11 +378,11 @@ export function StatsOverlay({
     summary.fastestClearMs !== null ? `${(summary.fastestClearMs / 1000).toFixed(1)}s` : "—";
 
   return (
-    <BottomSheet onClose={onClose} zIndexClass="z-40">
+    <BottomSheet onClose={onClose} zIndexClass="z-40" desktopMaxWidth="640px">
       <div data-modal="stats" className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-[clamp(1.25rem,5.2cqw,1.6rem)] leading-none text-foam">
+            <h2 className="font-display text-2xl leading-none text-foam">
               Player <span className="text-sun">Stats</span>
             </h2>
             <p className="mt-1 text-xs font-bold text-fog/80 tabular-nums">
@@ -447,13 +451,11 @@ export function StatsOverlay({
 export function PauseMenuOverlay({
   sound,
   music,
-  quickPour,
   colorBlind,
   reducedMotion,
   hostMuted,
   onSound,
   onMusic,
-  onQuickPour,
   onColorBlind,
   onReducedMotion,
   onStudio,
@@ -464,13 +466,11 @@ export function PauseMenuOverlay({
 }: {
   sound: boolean;
   music: boolean;
-  quickPour: boolean;
   colorBlind: boolean;
   reducedMotion: boolean;
   hostMuted: boolean;
   onSound: () => void;
   onMusic: () => void;
-  onQuickPour: () => void;
   onColorBlind: () => void;
   onReducedMotion: () => void;
   onStudio: () => void;
@@ -480,10 +480,10 @@ export function PauseMenuOverlay({
   onClose: () => void;
 }) {
   return (
-    <BottomSheet onClose={onClose} zIndexClass="z-40">
+    <BottomSheet onClose={onClose} zIndexClass="z-40" desktopMaxWidth="540px">
       <div data-modal="pause">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-[clamp(1.25rem,5.2cqw,1.6rem)] text-foam">
+          <h2 className="font-display text-2xl text-foam">
             Game <span className="text-sun">Menu</span>
           </h2>
           <CloseButton onClick={onClose} />
@@ -497,7 +497,7 @@ export function PauseMenuOverlay({
           Resume
         </button>
 
-        {/* Quick toggles */}
+        {/* Quick toggles (balanced 2x2 grid) */}
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -519,30 +519,21 @@ export function PauseMenuOverlay({
           </button>
           <button
             type="button"
-            onClick={onQuickPour}
-            className="chip min-h-[50px] rounded-xl px-3 py-2 text-left text-xs font-bold"
-          >
-            <div className="font-display text-foam">Quick-Pour</div>
-            <div className={quickPour ? "text-mint" : "text-fog/75"}>{quickPour ? "On" : "Off"}</div>
-          </button>
-          <button
-            type="button"
             onClick={onColorBlind}
             className="chip min-h-[50px] rounded-xl px-3 py-2 text-left text-xs font-bold"
           >
             <div className="font-display text-foam">Symbols</div>
             <div className={colorBlind ? "text-mint" : "text-fog/75"}>{colorBlind ? "High Contrast" : "Subtle"}</div>
           </button>
+          <button
+            type="button"
+            onClick={onReducedMotion}
+            className="chip min-h-[50px] rounded-xl px-3 py-2 text-left text-xs font-bold"
+          >
+            <div className="font-display text-foam">Reduced Motion</div>
+            <div className={reducedMotion ? "text-mint" : "text-fog/75"}>{reducedMotion ? "On" : "Off"}</div>
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={onReducedMotion}
-          className="chip mt-2 flex min-h-[46px] w-full items-center justify-between rounded-xl px-3.5 py-2 text-xs font-bold"
-        >
-          <span className="font-display text-foam">Reduced Motion</span>
-          <span className={reducedMotion ? "text-mint" : "text-fog/75"}>{reducedMotion ? "On" : "Off"}</span>
-        </button>
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
@@ -607,7 +598,7 @@ export function CampaignCompleteOverlay({
   onHome: () => void;
 }) {
   return (
-    <BottomSheet onClose={onHome} zIndexClass="z-40">
+    <BottomSheet onClose={onHome} zIndexClass="z-40" desktopMaxWidth="540px">
       <div data-modal="campaign-complete" className="text-center">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-[#6e4a00] bg-gradient-to-b from-[#ffe58a] to-[#f5ad16]">
           <StarIcon filled size={42} />
@@ -615,7 +606,7 @@ export function CampaignCompleteOverlay({
         <div className="mt-3 font-display text-xs tracking-[0.28em] text-sun uppercase">
           Campaign Complete
         </div>
-        <h2 className="font-display mt-1.5 text-[clamp(1.4rem,6cqw,1.9rem)] text-foam">
+        <h2 className="font-display mt-1.5 text-[26px] text-foam">
           All {TOTAL_LEVELS} Levels Sorted!
         </h2>
         <p className="mt-2 text-xs font-semibold leading-relaxed text-fog">

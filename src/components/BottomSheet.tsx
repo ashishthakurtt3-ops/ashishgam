@@ -1,20 +1,17 @@
 import { useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
 interface BottomSheetProps {
   onClose: () => void;
-  maxWidthClass?: string;
+  desktopMaxWidth?: string;
   zIndexClass?: string;
   children: ReactNode;
 }
 
 /**
- * Stage-locked swipeable BottomSheet modal container.
- *
- * - Uses `absolute inset-0` inside `.game-stage` so no modal or sheet can ever
- *   escape the centered 9:16 play area or stretch across wide monitors.
- * - Enforces >= 60px top safe clearance and >= 12px bottom safe inset.
- * - Body scrolls smoothly when content exceeds available stage height.
+ * Swipeable BottomSheet portal locked inside the fixed 430x844 game stage.
+ * Automatically normalizes swipe-down pointer deltas by the stage uniform scale.
  */
 export default function BottomSheet({
   onClose,
@@ -25,9 +22,12 @@ export default function BottomSheet({
   const [dragging, setDragging] = useState(false);
   const startYRef = useRef<number | null>(null);
   const startTsRef = useRef<number>(0);
+  const scaleRef = useRef<number>(1);
 
   const onHandlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    const rawScale = Number(e.currentTarget.closest<HTMLElement>("[data-stage-scale]")?.dataset.stageScale || 1);
+    scaleRef.current = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
     startYRef.current = e.clientY;
     startTsRef.current = performance.now();
     setDragging(true);
@@ -40,15 +40,15 @@ export default function BottomSheet({
 
   const onHandlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (startYRef.current === null) return;
-    const dy = Math.max(0, e.clientY - startYRef.current);
+    const dy = Math.max(0, (e.clientY - startYRef.current) / scaleRef.current);
     setDragY(dy);
   };
 
   const onHandlePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (startYRef.current === null) return;
-    const dy = Math.max(0, e.clientY - startYRef.current);
+    const dy = Math.max(0, (e.clientY - startYRef.current) / scaleRef.current);
     const dt = Math.max(1, performance.now() - startTsRef.current);
-    const velocity = dy / dt; // px/ms
+    const velocity = dy / dt; // logical px/ms
     startYRef.current = null;
     setDragging(false);
     if (dy > 85 || (dy > 35 && velocity > 0.45)) {
@@ -59,29 +59,26 @@ export default function BottomSheet({
     }
   };
 
-  return (
+  const sheetStyle: CSSProperties = {
+    transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
+    transition: dragging ? "none" : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
+  };
+
+  const content = (
     <div
       data-modal-backdrop="true"
-      className={`anim-fade absolute inset-0 ${zIndexClass} flex items-end justify-center bg-[#0d0414]/72 px-2 pb-2`}
-      style={{
-        paddingTop: "max(60px, env(safe-area-inset-top))",
-        paddingBottom: "max(12px, env(safe-area-inset-bottom))",
-      }}
+      className={`bs-backdrop anim-fade pointer-events-auto absolute inset-0 ${zIndexClass} flex justify-center`}
       onClick={onClose}
     >
       <div
         data-modal-sheet="true"
-        className="panel sheet-slide-up flex min-h-0 w-full max-w-full flex-col overflow-hidden rounded-[26px]"
-        style={{
-          maxHeight: "calc(100dvh - max(60px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)))",
-          transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
-          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
-        }}
+        className="bs-sheet panel sheet-slide-up flex min-h-0 flex-col overflow-hidden"
+        style={sheetStyle}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Swipe-down grabber handle */}
         <div
-          className="flex shrink-0 cursor-grab touch-none items-center justify-center pt-2.5 pb-1 active:cursor-grabbing"
+          className="bs-handle shrink-0 cursor-grab touch-none items-center justify-center pt-2.5 pb-1 active:cursor-grabbing"
           onPointerDown={onHandlePointerDown}
           onPointerMove={onHandlePointerMove}
           onPointerUp={onHandlePointerEnd}
@@ -91,10 +88,13 @@ export default function BottomSheet({
           <div className="h-1.5 w-11 rounded-full bg-white/30" />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 pt-1.5 pb-4">
+        <div className="bs-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
           {children}
         </div>
       </div>
     </div>
   );
+
+  const portalTarget = typeof document !== "undefined" ? document.getElementById("modal-root") : null;
+  return portalTarget ? createPortal(content, portalTarget) : content;
 }

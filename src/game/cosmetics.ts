@@ -151,11 +151,11 @@ export function computePlayerSummary(
       progressText: `${Math.min(stats.totalPours, 100)}/100`,
     },
     {
-      id: "sink_tamer",
-      title: "Sink Tamer",
-      desc: "Clear a puzzle featuring a Sink bottle",
-      unlocked: stats.sinkLevelsCleared >= 1,
-      progressText: `${Math.min(stats.sinkLevelsCleared, 1)}/1`,
+      id: "bottle_master",
+      title: "Master Sorter",
+      desc: "Complete 25 full bottles",
+      unlocked: stats.bottlesCompleted >= 25,
+      progressText: `${Math.min(stats.bottlesCompleted, 25)}/25`,
     },
     {
       id: "chapter_master",

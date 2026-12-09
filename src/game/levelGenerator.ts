@@ -11,7 +11,7 @@
  */
 
 import { levelSeed, mulberry32, type Rng } from "./rng";
-import { legalMoves, solveDeal, type SolveStats } from "./solver";
+import { legalMoves, solveDeal, type Move, type SolveStats } from "./solver";
 import {
   bandFor,
   campaignProgress,
@@ -20,13 +20,14 @@ import {
   tierForLevel,
   type Tier,
 } from "./difficulty";
+import { getCertifiedEntry } from "./certifiedManifest";
 import { isSolved } from "./types";
 import type { BottleData, Deal } from "./types";
 
 export class LevelGenerationError extends Error {
   level: number;
   constructor(level: number) {
-    super(`Level ${level} failed all generation attempts`);
+    super(`Level ${level} failed exact A* certification`);
     this.level = level;
   }
 }
@@ -37,8 +38,7 @@ export type Family =
   | "alternating"
   | "scramble"
   | "bottleneck"
-  | "tight"
-  | "sinkStrategic";
+  | "tight";
 
 export interface LevelDef {
   id: number;
@@ -51,8 +51,22 @@ export interface LevelDef {
   fingerprint: string;
   colors: number;
   empties: number;
-  sinks: number;
   smalls: number;
+}
+
+export interface LevelCandidate {
+  deal: Deal;
+  steps: number;
+  family: Family;
+  colors: number;
+  empties: number;
+  smalls: number;
+}
+
+export interface CertifiedLevelResult {
+  def: LevelDef;
+  attempt: number;
+  path: Move[];
 }
 
 /* ---------- tutorial levels: fixed, hand-designed boards ---------- */
@@ -71,7 +85,6 @@ const TUTORIAL_BOARDS: Array<{ caps: number[]; units: number[][] }> = [
 interface Params {
   colors: number;
   empties: number;
-  sinks: number;
   smalls: number;
   families: Family[];
 }
@@ -81,14 +94,12 @@ function paramsFor(id: number): Params {
   const t = campaignProgress(id); // 0..1 across Lv 4..1500
   switch (tier) {
     case "medium": {
-      // Relaxing breather & flow boards: 4 → 6 colors, 2 spare bottles, rare sinks
+      // Relaxing breather & flow boards: 4 → 6 colors, 2 spare bottles
       const colors = id < 35 ? 4 : id < 180 ? 5 : 6;
-      const sinks = id >= 60 && id % 6 === 0 ? 1 : 0;
       const smalls = id >= 90 && id % 7 === 0 ? 1 : 0;
       return {
         colors,
         empties: 2,
-        sinks,
         smalls,
         families: ["standard", "layered", "alternating"],
       };
@@ -97,26 +108,22 @@ function paramsFor(id: number): Params {
       // Punchy challenge boards: 5 → 8 colors scaled smoothly by campaign progress
       const colors = id <= 60 ? 5 : 6 + Math.min(2, Math.floor(t * 2.4));
       const empties = t < 0.35 ? 2 : 1;
-      const sinks = id < 45 ? 0 : t < 0.35 ? (id % 2 === 0 ? 1 : 0) : 1 + (id % 3 === 0 ? 1 : 0);
       const smalls = id < 30 ? 0 : t < 0.45 ? (id % 3 === 0 ? 1 : 0) : 1;
       return {
         colors,
         empties,
-        sinks,
         smalls,
         families: ["standard", "layered", "scramble", "bottleneck", "alternating"],
       };
     }
     case "super": {
-      // Mini-Boss & Boss boards: 6 → 9 colors, tighter spare space, strategic sinks
+      // Mini-Boss & Boss boards: 6 → 9 colors, tighter spare space
       const colors = id <= 50 ? 6 : id <= 150 ? 7 : 8 + (t >= 0.6 ? 1 : 0);
       const empties = id <= 80 ? 2 : 1;
-      const sinks = id < 30 ? 1 : t < 0.25 ? 1 : 2;
       const smalls = id < 20 ? 0 : 1;
       return {
         colors,
         empties,
-        sinks,
         smalls,
         families: ["scramble", "bottleneck", "layered", "tight", "alternating", "standard"],
       };
@@ -124,15 +131,13 @@ function paramsFor(id: number): Params {
     default: {
       // God Boss & Chapter Finales: 7 → 10 colors, tight space, high tactical depth
       const colors = id <= 100 ? 7 : id <= 300 ? 8 : 9 + (t >= 0.7 ? 1 : 0);
-      const empties = 1;
-      const sinks = id <= 100 ? 1 : 2 + (id % 2 === 0 && t > 0.55 ? 1 : 0);
       const smalls = id <= 150 ? 1 : 2;
+      const empties = smalls === 2 ? 2 : 1;
       return {
         colors,
         empties,
-        sinks,
         smalls,
-        families: ["scramble", "bottleneck", "tight", "layered", "sinkStrategic", "alternating"],
+        families: ["scramble", "bottleneck", "tight", "layered", "alternating"],
       };
     }
   }
@@ -157,13 +162,12 @@ interface ReverseMove {
   k: number;
 }
 
-function findReverseMoves(st: number[][], caps: number[], sinks: boolean[]): ReverseMove[] {
+function findReverseMoves(st: number[][], caps: number[]): ReverseMove[] {
   const moves: ReverseMove[] = [];
   const numBottles = st.length;
 
   for (let from = 0; from < numBottles; from++) {
-    // Sinks cannot pour in forward play, so in reverse play sinks cannot be 'from'
-    if (sinks[from] || st[from].length === 0) continue;
+    if (st[from].length === 0) continue;
 
     const topColor = st[from][st[from].length - 1];
     let run = 1;
@@ -172,7 +176,7 @@ function findReverseMoves(st: number[][], caps: number[], sinks: boolean[]): Rev
     }
 
     for (let to = 0; to < numBottles; to++) {
-      if (to === from || sinks[to]) continue;
+      if (to === from) continue;
       const room = caps[to] - st[to].length;
       if (room <= 0) continue;
 
@@ -195,44 +199,29 @@ function findReverseMoves(st: number[][], caps: number[], sinks: boolean[]): Rev
 }
 
 /**
- * Generates a deal by reverse-pouring from solved state.
- * Guaranteed 100% solvable by construction.
- * Returns the deal plus the number of scramble steps actually applied
- * (a valid upper bound on the optimal par — used as a safe fallback when
- * BFS certification is cut off by its budget/deadline).
+ * Generates a deal by reverse-pouring from a solved state.
+ * Guaranteed 100% solvable by construction with every color completing into a full 4-unit bottle.
  */
 function buildReverseDeal(params: Params, rng: Rng, targetMoves: number): { deal: Deal; steps: number } {
   const colors = params.colors;
-  const caps: number[] = [];
-  for (let c = 0; c < colors; c++) caps.push(4);
-  for (let s = 0; s < Math.min(params.smalls, colors); s++) {
-    caps[(s * 3 + 1) % colors] = 3;
-  }
+  const empties = Math.max(1, params.empties);
+  const smalls = Math.min(params.smalls, empties);
 
-  // Solved starting state
+  // Strictly pure solved starting state:
+  // `colors` full 4-unit bottles + `(empties - smalls)` empty 4-unit bottles + `smalls` empty 3-unit bottles
+  const caps: number[] = [];
   const st: number[][] = [];
   for (let c = 0; c < colors; c++) {
-    st.push(new Array(caps[c]).fill(c));
-  }
-
-  // Overflow from 3-segment bottles rests in the first spare bottle
-  const spareOverflow: number[] = [];
-  for (let c = 0; c < colors; c++) {
-    for (let k = caps[c]; k < 4; k++) spareOverflow.push(c);
-  }
-
-  const empties = params.empties;
-  for (let e = 0; e < empties; e++) {
-    st.push(spareOverflow.splice(0, 4));
     caps.push(4);
+    st.push([c, c, c, c]);
   }
-
-  const sinks = params.sinks;
-  const sinksArr: boolean[] = st.map(() => false);
-  for (let s = 0; s < sinks; s++) {
+  for (let e = 0; e < empties - smalls; e++) {
+    caps.push(4);
     st.push([]);
-    caps.push(4);
-    sinksArr.push(true);
+  }
+  for (let s = 0; s < smalls; s++) {
+    caps.push(3);
+    st.push([]);
   }
 
   // Deeper scrambling interleaves colors more thoroughly, preferring moves
@@ -242,7 +231,7 @@ function buildReverseDeal(params: Params, rng: Rng, targetMoves: number): { deal
   let applied = 0;
 
   for (let step = 0; step < numSteps; step++) {
-    const moves = findReverseMoves(st, caps, sinksArr);
+    const moves = findReverseMoves(st, caps);
     if (moves.length === 0) break;
 
     const nonInverse = moves.filter(
@@ -262,63 +251,55 @@ function buildReverseDeal(params: Params, rng: Rng, targetMoves: number): { deal
     applied++;
   }
 
-  // Assemble bottle data and shuffle positions (except sinks remain recognizable)
-  const nonSinkBottles: BottleData[] = [];
-  const sinkBottles: BottleData[] = [];
-  let id = 0;
+  // Assemble standard glass bottles and shuffle positions
+  const bottles: BottleData[] = st.map((units, i) => ({
+    id: i,
+    capacity: caps[i],
+    units: [...units],
+  }));
+  shuffle(bottles, rng);
 
-  for (let i = 0; i < st.length; i++) {
-    const b: BottleData = {
-      id: id++,
-      capacity: caps[i],
-      units: [...st[i]],
-      sink: sinksArr[i],
-    };
-    if (b.sink) sinkBottles.push(b);
-    else nonSinkBottles.push(b);
-  }
-
-  shuffle(nonSinkBottles, rng);
-  const allBottles = [...nonSinkBottles, ...sinkBottles];
   // Re-index for consistent IDs
-  return { deal: allBottles.map((b, i) => ({ ...b, id: i })), steps: applied };
+  return { deal: bottles.map((b, i) => ({ ...b, id: i })), steps: applied };
 }
 
 export function fingerprintOf(deal: Deal): string {
   return deal
-    .map((b) => `${b.capacity}${b.sink ? "s" : ""}:${b.units.join("")}`)
+    .map((b) => `${b.capacity}:${b.units.join("")}`)
     .sort()
     .join("/")
     .replace(/\/+/g, "/");
 }
 
-function structuralOk(deal: Deal, colors: number, tier: Tier = "medium"): boolean {
+function hasNoPureFull(deal: Deal): boolean {
   if (isSolved(deal)) return false;
-  const nonSink = deal.filter((b) => !b.sink && b.units.length > 0);
-  const pureFull = nonSink.filter(
-    (b) => b.units.length === b.capacity && b.units.every((u) => u === b.units[0]),
-  ).length;
-  // Never deal a bottle that is already 100% completed at move 0
-  if (pureFull > 0) return false;
-  const messy = nonSink.filter((b) => !b.units.every((u) => u === b.units[0])).length;
-  const minMessy = tier === "medium" ? Math.min(3, Math.ceil(colors * 0.6)) : Math.min(colors, Math.ceil(colors * 0.75));
+  for (const b of deal) {
+    if (b.units.length === b.capacity && b.units.length > 0 && b.units.every((u) => u === b.units[0])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function structuralOk(deal: Deal, colors: number, tier: Tier = "medium"): boolean {
+  if (!hasNoPureFull(deal)) return false;
+  const nonEmpty = deal.filter((b) => b.units.length > 0);
+  const messy = nonEmpty.filter((b) => !b.units.every((u) => u === b.units[0])).length;
+  const minMessy =
+    tier === "medium" ? Math.min(3, Math.ceil(colors * 0.6)) : Math.min(colors, Math.ceil(colors * 0.75));
   return messy >= minMessy;
 }
 
 /**
  * Counts the "obvious" opening moves — pours that simply consolidate a top
- * run onto an already-matching non-empty bottle. These are the safe, no-think
- * moves. A genuinely HARD board has well-mixed top layers, so very few of its
- * opening moves are obvious; the player must plan several moves ahead instead.
- * This is the single best proxy for how difficult a water-sort board FEELS.
+ * run onto an already-matching non-empty bottle. Lower = harder.
  */
 function obviousOpeningMoves(deal: Deal): number {
   const caps = deal.map((b) => b.capacity);
-  const sinks = deal.map((b) => b.sink);
   const st = deal.map((b) => [...b.units]);
   let obvious = 0;
-  for (const m of legalMoves(st, caps, sinks)) {
-    if (!sinks[m.to] && st[m.to].length > 0) obvious++;
+  for (const m of legalMoves(st, caps)) {
+    if (st[m.to].length > 0) obvious++;
   }
   return obvious;
 }
@@ -332,156 +313,187 @@ const OBVIOUS_LIMIT: Record<string, number> = {
   god: 2,
 };
 
-/** Per-solve certification deadlines (ms), scaled by tier for snappy mobile dealing. */
-const SOLVE_DEADLINE: Record<string, number> = {
-  tutorial: 200,
-  medium: 260,
-  hard: 340,
-  super: 420,
-  god: 500,
-};
-
-const recentFingerprints = new Set<string>();
-const RECENT_LIMIT = 120;
-
-function makeDef(
-  id: number,
-  tier: Tier,
-  params: Params,
-  built: { deal: Deal; steps: number },
-  res: SolveStats,
-): LevelDef {
-  const certified = res.par > 0;
-  const par = certified ? res.par : Math.max(4, built.steps);
-  const stats: SolveStats = certified
-    ? res
-    : { par, nodes: 0, branching: 0, deadEnds: 0, misleading: 0, forced: 0, maxDepth: par };
-  const smalls = built.deal.filter((b) => !b.sink && b.capacity === 3).length;
-  const empties = built.deal.filter((b) => !b.sink && b.units.length === 0).length;
-  return {
-    id,
-    tier,
-    deal: built.deal,
-    par,
-    score: difficultyScore(stats, params.colors, params.sinks, empties, smalls),
-    stats,
-    family: "scramble",
-    fingerprint: fingerprintOf(built.deal),
-    colors: params.colors,
-    empties,
-    sinks: params.sinks,
-    smalls,
-  };
-}
-
-export async function generateLevelDef(id: number): Promise<LevelDef> {
-  if (id < 1 || id > 1500) throw new LevelGenerationError(id);
+/**
+ * Pure deterministic board constructor for `(id, attempt)`.
+ * Depends solely on `id` and `attempt` — never on wall-clock time or session state.
+ */
+export function buildCandidateForAttempt(id: number, attempt: number): LevelCandidate {
   const tier = tierForLevel(id);
-
   if (tier === "tutorial") {
     const board = TUTORIAL_BOARDS[id - 1];
     const deal: Deal = board.caps.map((cap, i) => ({
       id: i,
       capacity: cap,
       units: [...board.units[i]],
-      sink: false,
     }));
-    const res = await solveDeal(deal, { budget: 5000, collectStats: true, deadlineMs: SOLVE_DEADLINE.tutorial });
     return {
-      id,
-      tier,
       deal,
-      par: res.par > 0 ? res.par : id * 2,
-      score: difficultyScore(res, board.caps.length - 1, 0, 1, 0),
-      stats: res,
+      steps: 0,
       family: "standard",
-      fingerprint: fingerprintOf(deal),
       colors: new Set(board.units.flat()).size,
       empties: board.units.filter((u) => u.length === 0).length,
-      sinks: 0,
       smalls: 0,
     };
   }
 
   const params = paramsFor(id);
-  const band = bandFor(id);
   const target = parTarget(id);
-  const rng = mulberry32(levelSeed(id));
-  const deadline = SOLVE_DEADLINE[tier] ?? 1200;
+  const attemptRng = attempt === 0 ? mulberry32(levelSeed(id)) : mulberry32(levelSeed(id) + attempt * 7919);
+  const built = buildReverseDeal(params, attemptRng, target);
+  const smalls = built.deal.filter((b) => b.capacity === 3).length;
+  const empties = built.deal.filter((b) => b.units.length === 0).length;
+  return {
+    deal: built.deal,
+    steps: built.steps,
+    family: "scramble",
+    colors: params.colors,
+    empties,
+    smalls,
+  };
+}
 
-  // DETERMINISTIC + BOUNDED + QUALITY-PREFERRING:
-  //  - The board depends ONLY on the level id (fixed seed), never on session
-  //    state, so the same level is byte-identical on every device, forever.
-  //  - Boards are built by reverse-pouring from a solved state, so they are
-  //    solvable BY CONSTRUCTION. The BFS below merely certifies the exact par.
-  //  - We prefer a certified board whose par lands in the tier's difficulty
-  //    band and whose fingerprint hasn't just been used. But we never loop
-  //    forever: the first certified board is kept as a fallback, then the
-  //    first merely-structural board, so a result is ALWAYS returned.
-  //  - If BFS is cut off by its budget/deadline (par <= 0), the board is
-  //    still solvable in-game and we record the scramble-step count as a
-  //    safe par upper bound.
-  // Difficulty is enforced HERE, not by the label. A candidate is "genuinely
-  // hard enough" only if its optimal par is in the tier band AND its opening
-  // position has few obvious/safe moves (well-mixed top layers). We prefer
-  // such boards, but always keep a guaranteed-solvable fallback so this can
-  // never hang or fail.
-  const obLimit = OBVIOUS_LIMIT[tier];
-  let bestHard: LevelDef | null = null;
-  let bestBand: LevelDef | null = null;
-  let bestCertified: LevelDef | null = null;
-  let bestStructural: LevelDef | null = null;
-  const startedAt = Date.now();
-  const totalBudgetMs = tier === "god" ? 950 : tier === "super" ? 850 : 700;
+function makeCertifiedDef(
+  id: number,
+  tier: Tier,
+  cand: LevelCandidate,
+  par: number,
+  score: number,
+  stats: SolveStats,
+): LevelDef {
+  return {
+    id,
+    tier,
+    deal: cand.deal,
+    par,
+    score,
+    stats,
+    family: cand.family,
+    fingerprint: fingerprintOf(cand.deal),
+    colors: cand.colors,
+    empties: cand.empties,
+    smalls: cand.smalls,
+  };
+}
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (attempt > 0 && bestStructural && Date.now() - startedAt > totalBudgetMs) break;
-    const attemptRng = attempt === 0 ? rng : mulberry32(levelSeed(id) + attempt * 7919);
-    const built = buildReverseDeal(params, attemptRng, target);
-    if (!structuralOk(built.deal, params.colors, tier)) continue;
+/**
+ * Deterministic exact A* level certification (zero wall-clock timeouts,
+ * zero mutable session state, zero uncertified fallbacks).
+ *
+ * Guarantees `def.par === path.length === exactMinMoves` so 3★ is 100%
+ * mathematically achievable on every certified level.
+ */
+export async function certifyLevelDef(id: number): Promise<CertifiedLevelResult> {
+  if (id < 1 || id > 1500) throw new LevelGenerationError(id);
+  const tier = tierForLevel(id);
 
-    const res = await solveDeal(built.deal, {
-      budget: band.budget,
+  if (tier === "tutorial") {
+    const cand = buildCandidateForAttempt(id, 0);
+    const res = await solveDeal(cand.deal, {
+      budget: 50000,
       collectStats: true,
-      deadlineMs: deadline,
+      returnPath: true,
+      deadlineMs: Number.POSITIVE_INFINITY,
     });
-    const def = makeDef(id, tier, params, built, res);
-    const certified = res.par > 0;
-    const obvious = obviousOpeningMoves(built.deal);
-    // relax the obvious-move ceiling on later attempts so generation can't stall
+    if (res.par <= 0 || !res.path || res.path.length !== res.par) {
+      throw new LevelGenerationError(id);
+    }
+    const score = difficultyScore(res, cand.colors, cand.empties, cand.smalls);
+    return {
+      def: makeCertifiedDef(id, tier, cand, res.par, score, res),
+      attempt: 0,
+      path: res.path,
+    };
+  }
+
+  const band = bandFor(id);
+  const obLimit = OBVIOUS_LIMIT[tier];
+  const nodeBudget = Math.max(band.budget, 250000);
+
+  let bestHard: CertifiedLevelResult | null = null;
+  let bestBand: CertifiedLevelResult | null = null;
+  let bestCertified: CertifiedLevelResult | null = null;
+
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const cand = buildCandidateForAttempt(id, attempt);
+    if (!structuralOk(cand.deal, cand.colors, tier)) continue;
+
+    const res = await solveDeal(cand.deal, {
+      budget: nodeBudget,
+      collectStats: true,
+      returnPath: true,
+      deadlineMs: Number.POSITIVE_INFINITY,
+    });
+    if (res.par <= 0 || !res.path || res.path.length !== res.par) continue;
+
+    const score = difficultyScore(res, cand.colors, cand.empties, cand.smalls);
+    const def = makeCertifiedDef(id, tier, cand, res.par, score, res);
+    const entry: CertifiedLevelResult = { def, attempt, path: res.path };
+
+    const obvious = obviousOpeningMoves(cand.deal);
     const hardEnough = obvious <= (attempt < 3 ? obLimit : obLimit + 2);
-    const inBand = certified && def.par >= band.par[0] && def.par <= band.par[1];
+    const inBand = def.par >= band.par[0] && def.par <= band.par[1];
 
-    if (!bestStructural) bestStructural = def;
-    if (certified && !bestCertified) bestCertified = def;
-    if (inBand && !bestBand) bestBand = def;
-    if (inBand && hardEnough && !bestHard) bestHard = def;
-
-    // ideal: certified, in-band, genuinely hard, and not a near-duplicate
-    if (inBand && hardEnough) {
-      const fresh = !recentFingerprints.has(def.fingerprint);
-      if (fresh) {
-        recentFingerprints.add(def.fingerprint);
-        if (recentFingerprints.size > RECENT_LIMIT) {
-          const first = recentFingerprints.values().next().value;
-          if (first !== undefined) recentFingerprints.delete(first);
-        }
-        return def;
-      }
+    if (!bestCertified) bestCertified = entry;
+    if (inBand && !bestBand) bestBand = entry;
+    if (inBand && hardEnough && !bestHard) {
+      bestHard = entry;
+      return bestHard;
     }
   }
 
   if (bestHard) return bestHard;
   if (bestBand) return bestBand;
   if (bestCertified) return bestCertified;
-  if (bestStructural) return bestStructural;
 
-  // Final defensive fallback: structurally-validate the reverse-pour board.
-  let fb = buildReverseDeal(params, rng, target);
-  for (let i = 1; i < 10 && !structuralOk(fb.deal, params.colors, tier); i++) {
-    fb = buildReverseDeal(params, mulberry32(levelSeed(id) + i * 104729), target);
+  // Extended deterministic pass relaxing minMessy while keeping strict exact A* certification
+  for (let attempt = 15; attempt < 60; attempt++) {
+    const cand = buildCandidateForAttempt(id, attempt);
+    if (!hasNoPureFull(cand.deal)) continue;
+
+    const res = await solveDeal(cand.deal, {
+      budget: 400000,
+      collectStats: true,
+      returnPath: true,
+      deadlineMs: Number.POSITIVE_INFINITY,
+    });
+    if (res.par <= 0 || !res.path || res.path.length !== res.par) continue;
+
+    const score = difficultyScore(res, cand.colors, cand.empties, cand.smalls);
+    return {
+      def: makeCertifiedDef(id, tier, cand, res.par, score, res),
+      attempt,
+      path: res.path,
+    };
   }
-  return makeDef(id, tier, params, fb, {
-    par: Math.max(4, fb.steps), nodes: 0, branching: 0, deadEnds: 0, misleading: 0, forced: 0, maxDepth: Math.max(4, fb.steps),
-  });
+
+  throw new LevelGenerationError(id);
+}
+
+/**
+ * Loads the deterministic, exact-par certified LevelDef for `id` (1..1500).
+ *
+ * Uses the pre-certified manifest for instant (<1ms), CPU-independent board
+ * reconstruction with guaranteed exact minimum par (`3★` always achievable).
+ */
+export async function generateLevelDef(id: number): Promise<LevelDef> {
+  if (id < 1 || id > 1500) throw new LevelGenerationError(id);
+  const tier = tierForLevel(id);
+  const certified = getCertifiedEntry(id);
+
+  if (certified) {
+    const cand = buildCandidateForAttempt(id, certified.attempt);
+    const stats: SolveStats = {
+      par: certified.par,
+      nodes: 0,
+      branching: 0,
+      deadEnds: 0,
+      misleading: 0,
+      forced: 0,
+      maxDepth: certified.par,
+    };
+    return makeCertifiedDef(id, tier, cand, certified.par, certified.score, stats);
+  }
+
+  const res = await certifyLevelDef(id);
+  return res.def;
 }

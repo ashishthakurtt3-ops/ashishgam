@@ -4,8 +4,6 @@ export interface BottleData {
   capacity: number;
   /** stack of liquid units, index 0 = bottom; each value is an index into LIQUIDS */
   units: number[];
-  /** sink bottles accept pours but can never be lifted */
-  sink: boolean;
 }
 
 export type Deal = BottleData[];
@@ -16,7 +14,7 @@ export function cloneDeal(deal: Deal): Deal {
 
 export function isSolved(deal: Deal): boolean {
   return deal.every(
-    (b) => b.sink || b.units.length === 0 || b.units.every((u) => u === b.units[0]),
+    (b) => b.units.length === 0 || b.units.every((u) => u === b.units[0]),
   );
 }
 

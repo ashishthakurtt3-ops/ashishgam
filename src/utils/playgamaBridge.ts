@@ -50,6 +50,8 @@ export interface PlaygamaBridgeAdvertisement {
 
 export interface PlaygamaBridge {
   initialize: () => Promise<void>;
+  on?: (event: string, listener: (...args: unknown[]) => void) => void;
+  off?: (event: string, listener: (...args: unknown[]) => void) => void;
   platform?: PlaygamaBridgePlatform;
   game?: PlaygamaBridgeGame;
   storage?: PlaygamaBridgeStorage;
@@ -268,14 +270,20 @@ export function isRewardedSupported(): boolean {
   return Boolean(bridgeReady && bridge?.advertisement?.isRewardedSupported);
 }
 
+export function isMockBridgePlatform(): boolean {
+  const bridge = getRawBridge();
+  return Boolean(bridgeReady && bridge?.platform?.id === "mock");
+}
+
 /**
- * Returns `true` ONLY when Playgama Bridge is loaded and explicitly reports
- * `advertisement.isRewardedSupported === false`.
- * Returns `false` in local browser testing when `window.bridge` is absent.
+ * Returns `true` ONLY when a real Playgama/YouTube host Bridge is loaded and
+ * explicitly reports `advertisement.isRewardedSupported === false`.
+ * Returns `false` in local/standalone or mock-platform previews.
  */
 export function isRewardedExplicitlyUnsupported(): boolean {
   const bridge = getRawBridge();
   if (!bridgeReady || !bridge) return false;
+  if (bridge.platform?.id === "mock") return false;
   return bridge.advertisement?.isRewardedSupported === false;
 }
 

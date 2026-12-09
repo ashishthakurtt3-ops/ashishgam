@@ -6,6 +6,7 @@
 import { mulberry32, todayKey, yesterdayKey } from "./rng";
 import { getLevelDef } from "./levelDatabase";
 import { tierForLevel, type Tier } from "./difficulty";
+import type { PowerupsSave } from "./saveManager";
 import { hasBridgeEnvironment } from "../utils/playgamaBridge";
 
 export interface DailyDef {
@@ -19,7 +20,25 @@ export interface DailyDef {
   score: number;
   colors: number;
   empties: number;
-  sinks: number;
+}
+
+/** Daily Challenge first-time clear awards +1 Hint only (no free Skip or Bottle). */
+export const DAILY_FIRST_CLEAR_REWARD = { hints: 1, bottles: 0, skips: 0 } as const;
+export const MAX_STREAK_FREEZES = 3;
+export const STREAK_FREEZE_INTERVAL_DAYS = 7;
+
+export function applyDailyFirstClearReward(p: PowerupsSave): {
+  next: PowerupsSave;
+  rewardText: string;
+} {
+  return {
+    next: {
+      hints: Math.min(9, p.hints + DAILY_FIRST_CLEAR_REWARD.hints),
+      bottles: p.bottles,
+      skips: p.skips,
+    },
+    rewardText: "+1 Hint",
+  };
 }
 
 /** The rotation pool: every Hard + Super Hard puzzle. */
@@ -104,7 +123,7 @@ export function buildDailyShareText(params: {
 }): string {
   const starStr = "★".repeat(Math.max(0, Math.min(3, params.stars))) + "☆".repeat(Math.max(0, 3 - params.stars));
   const flame = params.streak > 0 ? ` · Streak ${params.streak}` : "";
-  return `Pourfect Daily (${params.date}) · ${starStr} · ${params.moves}/${params.par} moves${flame}`;
+  return `Pourfect: Water Sort Daily (${params.date}) · ${starStr} · ${params.moves}/${params.par} moves${flame}`;
 }
 
 function dayNumber(dateKey: string): number {
@@ -123,7 +142,7 @@ export function dailyTierFor(dateKey: string): Tier {
   return tierForLevel(pickLevelId(dateKey));
 }
 
-const CACHE_KEY = "pourfect.daily.def.v4";
+const CACHE_KEY = "pourfect.daily.def.v5";
 
 export async function getDailyDef(dateKey = todayKey()): Promise<DailyDef> {
   const levelId = pickLevelId(dateKey);
@@ -161,7 +180,7 @@ function toDaily(
   dateKey: string,
   levelId: number,
   slot: number,
-  def: { deal: DailyDef["deal"]; par: number; score: number; colors: number; empties: number; sinks: number },
+  def: { deal: DailyDef["deal"]; par: number; score: number; colors: number; empties: number },
 ): DailyDef {
   return {
     date: dateKey,
@@ -173,7 +192,6 @@ function toDaily(
     score: def.score,
     colors: def.colors,
     empties: def.empties,
-    sinks: def.sinks,
   };
 }
 

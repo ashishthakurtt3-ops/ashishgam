@@ -1,11 +1,16 @@
 /**
- * High-performance BFS puzzle solver.
+ * High-performance Exact Optimal A* puzzle solver.
  *
- * Uses canonical state representation (sorting non-sink bottle stacks)
- * to collapse permutation symmetries, reducing search space by up to 100x.
- *
- * Time-sliced async yielding ensures 0 frame drops on heavy searches while
- * allowing small searches to return synchronously in under 2ms.
+ * Optimality-preserving state reductions & heuristic:
+ *  1. Canonical bottle sorting collapses bottle permutation symmetry.
+ *  2. Identical-empty move deduplication prunes symmetric target branches
+ *     without ever skipping a distinct canonical successor.
+ *  3. Strictly admissible & consistent heuristic:
+ *       h(st) = sum_i max(0, colorRuns(st[i]) - 1)
+ *     Every legal pour reduces h(st) by at most 1 (Δh ∈ {0, -1}). Therefore
+ *     a goal (h = 0) is only reachable in 1 move from a state with h = 1,
+ *     where f(child) = g(parent) + 1 = f(parent) = min_f, guaranteeing that
+ *     the first goal reached is 100% mathematically shortest (exactMinMoves).
  */
 
 import type { Deal } from "./types";
@@ -17,7 +22,7 @@ export interface Move {
 }
 
 export interface SolveStats {
-  /** optimal move count; -1 unsolvable, -2 verification budget exceeded */
+  /** exact optimal move count; -1 unsolvable, -2 verification budget exceeded */
   par: number;
   nodes: number;
   branching: number;
@@ -29,60 +34,95 @@ export interface SolveStats {
 
 export interface SolveResult extends SolveStats {
   firstMove?: Move;
+  /** Complete exact optimal move sequence when opts.returnPath is true */
+  path?: Move[];
 }
 
 export interface SolveOptions {
   budget?: number;
   collectStats?: boolean;
   findFirstMove?: boolean;
+  returnPath?: boolean;
   /**
-   * Absolute wall-clock deadline in ms. The search is GUARANTEED to return
-   * (with par = -2) once this elapses, so a certification can never hang
-   * the game. Defaults to 8000ms.
+   * Optional wall-clock deadline in ms (for interactive runtime hints).
+   * Pass Infinity (or omit when running deterministic offline certification)
+   * to rely purely on deterministic node budget with zero CPU-speed variance.
    */
   deadlineMs?: number;
 }
 
 /**
- * Canonical key for a state: non-sink bottles sorted to eliminate
- * permutation symmetry. Capacity MUST be part of the key — a 3-segment and
- * a 4-segment bottle with identical contents behave differently, and
- * collapsing them would certify pars the real board cannot achieve.
+ * Exact canonical key: `capacity:units` sorted lexicographically.
  */
-function canonicalKey(st: number[][], caps: number[], sinks: boolean[]): string {
-  const nonSinks: string[] = [];
-  const sinkParts: string[] = [];
+function canonicalKey(st: number[][], caps: number[]): string {
+  const parts: string[] = new Array(st.length);
   for (let i = 0; i < st.length; i++) {
-    const str = st[i].join("");
-    if (sinks[i]) sinkParts.push(`s${i}:${caps[i]}:${str}`);
-    else nonSinks.push(`${caps[i]}:${str}`);
+    parts[i] = `${caps[i]}:${st[i].join("")}`;
   }
-  nonSinks.sort();
-  return nonSinks.join("|") + "#" + sinkParts.join("|");
+  parts.sort();
+  return parts.join("|");
 }
 
-const isWin = (st: number[][], sinks: boolean[]) =>
-  st.every((u, i) => sinks[i] || u.length === 0 || u.every((x) => x === u[0]));
+export const isWin = (st: number[][]) =>
+  st.every((u) => u.length === 0 || u.every((x) => x === u[0]));
 
-export function legalMoves(st: number[][], caps: number[], sinks: boolean[]): Move[] {
-  const out: Move[] = [];
+/**
+ * Strictly admissible & consistent lower bound on remaining moves:
+ * total internal color transitions across all bottles.
+ * Every legal pour can remove at most 1 color run from `from` and never
+ * creates a new color transition in `to`, so Δh ∈ {0, -1}.
+ */
+export function heuristicLowerBound(st: number[][]): number {
+  let breaks = 0;
   for (let i = 0; i < st.length; i++) {
-    if (sinks[i] || st[i].length === 0) continue;
-    const top = st[i][st[i].length - 1];
-    let run = 1;
-    for (let k = st[i].length - 2; k >= 0 && st[i][k] === top; k--) run++;
-    if (run === caps[i]) continue; // completed bottle never needs breaking
-    const monoPartial = run === st[i].length;
-
-    for (let j = 0; j < st.length; j++) {
-      if (j === i) continue;
-      const room = caps[j] - st[j].length;
-      if (room <= 0) continue;
-      if (!sinks[j]) {
-        if (st[j].length > 0 && st[j][st[j].length - 1] !== top) continue;
-        if (st[j].length === 0 && monoPartial) continue; // never progress
+    const u = st[i];
+    const n = u.length;
+    if (n <= 1) continue;
+    let prev = u[0];
+    for (let j = 1; j < n; j++) {
+      if (u[j] !== prev) {
+        breaks++;
+        prev = u[j];
       }
-      out.push({ from: i, to: j, k: Math.min(run, room) });
+    }
+  }
+  return breaks;
+}
+
+export function legalMoves(st: number[][], caps: number[]): Move[] {
+  const out: Move[] = [];
+  const n = st.length;
+
+  for (let i = 0; i < n; i++) {
+    const src = st[i];
+    const srcLen = src.length;
+    if (srcLen === 0) continue;
+
+    const top = src[srcLen - 1];
+    let run = 1;
+    for (let k = srcLen - 2; k >= 0 && src[k] === top; k--) run++;
+    const monoPartial = run === srcLen;
+
+    // Deduplicate symmetric empty targets (by capacity)
+    let seenEmptyCapMask = 0;
+
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const dst = st[j];
+      const room = caps[j] - dst.length;
+      if (room <= 0) continue;
+
+      if (dst.length > 0) {
+        if (dst[dst.length - 1] !== top) continue;
+        out.push({ from: i, to: j, k: Math.min(run, room) });
+      } else {
+        // Pouring a single-color stack into an equal-capacity empty bottle is an identical canonical swap
+        if (monoPartial && caps[i] === caps[j]) continue;
+        const bit = 1 << caps[j];
+        if (seenEmptyCapMask & bit) continue;
+        seenEmptyCapMask |= bit;
+        out.push({ from: i, to: j, k: Math.min(run, room) });
+      }
     }
   }
   return out;
@@ -110,34 +150,62 @@ export function progress(st: number[][]): number {
 
 const yieldToEventLoop = () => new Promise<void>((r) => setTimeout(r, 0));
 
+interface SearchEntry {
+  key: string;
+  st: number[][];
+  g: number;
+  h: number;
+}
+
 export async function solveDeal(deal: Deal, opts: SolveOptions = {}): Promise<SolveResult> {
-  const budget = opts.budget ?? 60000;
+  const budget = opts.budget ?? 150000;
   const collectStats = opts.collectStats ?? false;
-  const findFirstMove = opts.findFirstMove ?? false;
-  // Hard wall-clock guarantee: never run longer than this, whatever the budget.
-  const deadline = performance.now() + (opts.deadlineMs ?? 8000);
+  const needTrace = Boolean(opts.findFirstMove || opts.returnPath);
+  const deadlineMs = opts.deadlineMs ?? 8000;
+  const useDeadline = Number.isFinite(deadlineMs);
+  const deadline = useDeadline ? performance.now() + deadlineMs : Number.POSITIVE_INFINITY;
 
   const caps = deal.map((b) => b.capacity);
-  const sinks = deal.map((b) => b.sink);
   const start = deal.map((b) => [...b.units]);
 
-  if (isWin(start, sinks)) {
-    return { par: 0, nodes: 1, branching: 0, deadEnds: 0, misleading: 0, forced: 0, maxDepth: 0 };
+  if (isWin(start)) {
+    return {
+      par: 0,
+      nodes: 1,
+      branching: 0,
+      deadEnds: 0,
+      misleading: 0,
+      forced: 0,
+      maxDepth: 0,
+      path: opts.returnPath ? [] : undefined,
+    };
   }
 
-  interface Node {
+  interface ParentLink {
     parentKey: string | null;
     move: Move | null;
   }
 
-  const visited = new Set<string>();
-  const parents = findFirstMove ? new Map<string, Node>() : null;
-  const startKey = canonicalKey(start, caps, sinks);
-  visited.add(startKey);
+  // bestG records the shortest known path to each canonical state
+  const bestG = new Map<string, number>();
+  const parents = needTrace ? new Map<string, ParentLink>() : null;
+
+  const startKey = canonicalKey(start, caps);
+  const startH = heuristicLowerBound(start);
+  bestG.set(startKey, 0);
   parents?.set(startKey, { parentKey: null, move: null });
 
-  let frontier: Array<{ key: string; st: number[][] }> = [{ key: startKey, st: start }];
-  let depth = 0;
+  // O(1) integer-keyed bucket queue indexed by f = g + h.
+  // Within each f-bucket, pop LIFO (which favors deeper g / lower h states first,
+  // accelerating discovery of exact optimal solutions once f reaches optimalPar).
+  const buckets: SearchEntry[][] = [];
+  let minF = startH;
+  let maxF = startH;
+  let openCount = 1;
+  buckets[startH] = [{ key: startKey, st: start, g: 0, h: startH }];
+
+  let expanded = 0;
+  let maxDepth = 0;
   let branchSum = 0;
   let branchStates = 0;
   let deadEnds = 0;
@@ -145,74 +213,125 @@ export async function solveDeal(deal: Deal, opts: SolveOptions = {}): Promise<So
   let forced = 0;
   let lastYield = performance.now();
 
-  while (frontier.length > 0) {
-    depth++;
-    // budget OR wall-clock deadline → bail out cleanly (never hang)
-    if (visited.size > budget || performance.now() > deadline) {
+  while (openCount > 0) {
+    while (minF <= maxF && (!buckets[minF] || buckets[minF].length === 0)) {
+      minF++;
+    }
+    if (minF > maxF) break;
+
+    const bucket = buckets[minF];
+    const cur = bucket.pop()!;
+    openCount--;
+
+    // Skip stale entries if a shorter path to this canonical key was found later
+    const recordedG = bestG.get(cur.key);
+    if (recordedG !== undefined && cur.g > recordedG) continue;
+
+    expanded++;
+    if (cur.g > maxDepth) maxDepth = cur.g;
+
+    if (bestG.size > budget || (useDeadline && performance.now() > deadline)) {
       return {
-        par: -2, nodes: visited.size,
+        par: -2,
+        nodes: bestG.size,
         branching: branchStates ? branchSum / branchStates : 0,
-        deadEnds, misleading, forced, maxDepth: depth - 1,
+        deadEnds,
+        misleading,
+        forced,
+        maxDepth,
       };
     }
-    const next: Array<{ key: string; st: number[][] }> = [];
 
-    for (const cur of frontier) {
-      const moves = legalMoves(cur.st, caps, sinks);
-      if (collectStats) {
-        branchSum += moves.length;
-        branchStates++;
-        if (moves.length === 1) forced++;
-        if (moves.length === 0) deadEnds++;
-      }
-      const curProgress = collectStats ? progress(cur.st) : 0;
-
-      for (const m of moves) {
-        const child = applyMove(cur.st, m);
-        if (isWin(child, sinks)) {
-          let firstMove: Move | undefined;
-          if (parents) {
-            let k = cur.key;
-            let node = parents.get(k);
-            firstMove = m;
-            while (node && node.parentKey !== null) {
-              firstMove = node.move ?? firstMove;
-              k = node.parentKey;
-              node = parents.get(k);
-            }
-          }
-          return {
-            par: depth, nodes: visited.size,
-            branching: branchStates ? branchSum / branchStates : 0,
-            deadEnds, misleading, forced, maxDepth: depth,
-            firstMove,
-          };
-        }
-
-        const ckey = canonicalKey(child, caps, sinks);
-        if (visited.has(ckey)) continue;
-        if (collectStats && progress(child) <= curProgress) misleading++;
-        visited.add(ckey);
-        parents?.set(ckey, { parentKey: cur.key, move: m });
-        next.push({ key: ckey, st: child });
-        if (visited.size > budget) break;
-      }
-
-      // Time-sliced yield: only yield if >12ms elapsed on main thread
-      if (performance.now() - lastYield > 12) {
-        await yieldToEventLoop();
-        lastYield = performance.now();
-        if (visited.size > budget || performance.now() > deadline) break;
-      }
-      if (visited.size > budget || performance.now() > deadline) break;
+    const moves = legalMoves(cur.st, caps);
+    if (collectStats) {
+      branchSum += moves.length;
+      branchStates++;
+      if (moves.length === 1) forced++;
+      if (moves.length === 0) deadEnds++;
     }
-    frontier = next;
+    const curProgress = collectStats ? progress(cur.st) : 0;
+    const nextG = cur.g + 1;
+
+    for (let mi = 0; mi < moves.length; mi++) {
+      const m = moves[mi];
+      const child = applyMove(cur.st, m);
+      const childH = heuristicLowerBound(child);
+
+      if (childH === 0) {
+        // Because h is strictly admissible & consistent (Δh ∈ {0, -1}),
+        // childH === 0 implies isWin(child) is true AND cur.h === 1, so
+        // nextG === cur.g + 1 === minF: guaranteed mathematically shortest!
+        let firstMove: Move | undefined;
+        let path: Move[] | undefined;
+        if (parents) {
+          const rev: Move[] = [m];
+          let k = cur.key;
+          let node = parents.get(k);
+          while (node && node.parentKey !== null) {
+            if (node.move) rev.push(node.move);
+            k = node.parentKey;
+            node = parents.get(k);
+          }
+          rev.reverse();
+          firstMove = rev[0];
+          if (opts.returnPath) path = rev;
+        }
+        return {
+          par: nextG,
+          nodes: bestG.size,
+          branching: branchStates ? branchSum / branchStates : 0,
+          deadEnds,
+          misleading,
+          forced,
+          maxDepth: Math.max(maxDepth, nextG),
+          firstMove,
+          path,
+        };
+      }
+
+      const ckey = canonicalKey(child, caps);
+      const prevG = bestG.get(ckey);
+      if (prevG !== undefined && prevG <= nextG) continue;
+
+      if (collectStats && progress(child) <= curProgress) misleading++;
+      bestG.set(ckey, nextG);
+      parents?.set(ckey, { parentKey: cur.key, move: m });
+
+      const f = nextG + childH;
+      if (!buckets[f]) buckets[f] = [];
+      buckets[f].push({ key: ckey, st: child, g: nextG, h: childH });
+      if (f < minF) minF = f;
+      if (f > maxF) maxF = f;
+      openCount++;
+
+      if (bestG.size > budget) break;
+    }
+
+    if (useDeadline && (expanded & 255) === 0 && performance.now() - lastYield > 12) {
+      await yieldToEventLoop();
+      lastYield = performance.now();
+      if (performance.now() > deadline) {
+        return {
+          par: -2,
+          nodes: bestG.size,
+          branching: branchStates ? branchSum / branchStates : 0,
+          deadEnds,
+          misleading,
+          forced,
+          maxDepth,
+        };
+      }
+    }
   }
 
   return {
-    par: -1, nodes: visited.size,
+    par: -1,
+    nodes: bestG.size,
     branching: branchStates ? branchSum / branchStates : 0,
-    deadEnds, misleading, forced, maxDepth: depth,
+    deadEnds,
+    misleading,
+    forced,
+    maxDepth,
   };
 }
 
@@ -221,9 +340,8 @@ export async function solveDeal(deal: Deal, opts: SolveOptions = {}): Promise<So
  */
 export function greedyMove(deal: Deal): Move | null {
   const caps = deal.map((b) => b.capacity);
-  const sinks = deal.map((b) => b.sink);
   const st = deal.map((b) => [...b.units]);
-  const moves = legalMoves(st, caps, sinks);
+  const moves = legalMoves(st, caps);
   if (moves.length === 0) return null;
 
   let best: Move | null = null;
@@ -232,10 +350,11 @@ export function greedyMove(deal: Deal): Move | null {
   for (const m of moves) {
     const child = applyMove(st, m);
     let score = (progress(child) - base) * 10 + m.k * 2;
+    const srcBefore = st[m.from];
+    if (srcBefore.length === caps[m.from] && srcBefore.every((x) => x === srcBefore[0])) score -= 50;
     const target = child[m.to];
     if (target.length === caps[m.to] && target.every((x) => x === target[0])) score += 16;
     if (deal[m.to].units.length === 0) score -= 2;
-    if (sinks[m.to]) score -= 6;
     if (score > bestScore) {
       bestScore = score;
       best = m;

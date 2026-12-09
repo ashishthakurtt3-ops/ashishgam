@@ -284,14 +284,14 @@ export interface BottleProps {
   visualFill?: number;
   visualUnits?: number;
   selected: boolean;
-  /** soft pulsing ring — shown on legal pour targets while a bottle is lifted */
-  hint?: boolean;
-  /** highlighted during drag-to-pour hover */
-  dragTarget?: boolean;
-  /** powered hint: source glows sky with a bouncing arrow */
+  /** powered hint: source gets golden spotlight, badge 1, and tapping hand */
   hintSource?: boolean;
-  /** powered hint: destination glows mint */
+  /** powered hint: destination gets emerald spotlight, badge 2, and downward chevrons */
   hintTarget?: boolean;
+  /** true when hintSource is already selected and target bottle is ready to receive pour */
+  hintReadyToPour?: boolean;
+  /** true on inactive non-hint bottles while a Spotlight Hint is active */
+  hintDimmed?: boolean;
   tiltDir?: -1 | 0 | 1;
   pourShift?: { dx: number; dy: number; dir: -1 | 1 } | null;
   bubbling?: boolean;
@@ -302,8 +302,6 @@ export interface BottleProps {
   completeSignal?: number;
   /** increments per liquid unit landed — plays a gulp recoil */
   gulpSignal?: number;
-  /** increments when a sink swallows liquid */
-  sinkSwirlSignal?: number;
   flashSignal?: number;
   shakeSignal?: number;
   interactive?: boolean;
@@ -317,7 +315,6 @@ export interface BottleProps {
   keyLabel?: string;
   index?: number;
   onTap?: (i: number, e: ReactPointerEvent<HTMLDivElement>) => void;
-  onDragStart?: (i: number, e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
 export default function Bottle({
@@ -325,10 +322,10 @@ export default function Bottle({
   visualFill,
   visualUnits,
   selected,
-  hint = false,
-  dragTarget = false,
   hintSource = false,
   hintTarget = false,
+  hintReadyToPour = false,
+  hintDimmed = false,
   tiltDir = 0,
   pourShift = null,
   bubbling = false,
@@ -336,7 +333,6 @@ export default function Bottle({
   completed = false,
   completeSignal = 0,
   gulpSignal = 0,
-  sinkSwirlSignal = 0,
   flashSignal = 0,
   shakeSignal = 0,
   interactive = true,
@@ -350,11 +346,10 @@ export default function Bottle({
   keyLabel,
   index = 0,
   onTap,
-  onDragStart,
 }: BottleProps) {
   const [hover, setHover] = useState(false);
 
-  const isShort = !data.sink && data.capacity === 3;
+  const isShort = data.capacity === 3;
   const geom = getGeometry(bottleShape, isShort);
 
   const exactFill = visualFill ?? visualUnits ?? data.units.length;
@@ -378,15 +373,11 @@ export default function Bottle({
 
   // Dark abyssal themes get a crisp luminous glass rim so silhouettes never vanish
   const outline = darkTheme ? "#121928" : "#241030";
-  const rimStroke = data.sink
-    ? darkTheme
-      ? "rgba(155,190,220,0.62)"
-      : "rgba(122,140,163,0.52)"
-    : completed
-      ? "rgba(255,226,110,0.9)"
-      : darkTheme
-        ? "rgba(195,235,255,0.62)"
-        : "rgba(255,216,240,0.58)";
+  const rimStroke = completed
+    ? "rgba(255,226,110,0.9)"
+    : darkTheme
+      ? "rgba(195,235,255,0.62)"
+      : "rgba(255,216,240,0.58)";
 
   // Gravity-leveled counter-tilt inside the pouring bottle
   const liquidLevelTransform = pourShift
@@ -397,24 +388,28 @@ export default function Bottle({
     <div
       key={`root-${shakeSignal}`}
       data-bottle-index={index}
+      data-selected={selected ? "true" : "false"}
       className={cn(
         "relative -m-2 select-none rounded-[1.8rem] outline-none focus-visible:ring-2 focus-visible:ring-sun/75",
         interactive && "cursor-pointer",
         shakeSignal > 0 && !reducedMotion && "anim-shake",
       )}
       style={{
-        zIndex: pourShift ? 30 : selected ? 20 : dragTarget ? 18 : hint ? 15 : undefined,
+        zIndex: pourShift ? 40 : hintSource || hintTarget ? 35 : selected ? 20 : hintDimmed ? 5 : undefined,
+        opacity: hintDimmed ? 0.4 : 1,
+        filter: hintDimmed ? "saturate(0.72) brightness(0.86)" : undefined,
+        transition: "opacity 0.22s ease, filter 0.22s ease",
         padding: 8,
         touchAction: "none",
       }}
       onPointerDown={
-        interactive
+        interactive && onTap
           ? (e) => {
+              if (e.pointerType === "mouse" && e.button !== 0) return;
               if (document.activeElement instanceof HTMLElement) {
                 document.activeElement.blur();
               }
-              if (onDragStart) onDragStart(index, e);
-              else if (onTap) onTap(index, e);
+              onTap(index, e);
             }
           : undefined
       }
@@ -440,48 +435,338 @@ export default function Bottle({
                 : completed
                   ? "sorted"
                   : `${data.units.length} of ${data.capacity}`
-            }${data.sink ? " (sink)" : isShort ? " (3-unit short)" : ""}`
+            }${isShort ? " (3-unit short)" : ""}`
           : undefined
       }
     >
-      {/* legal-target hint ring OR drag-hover target ring */}
-      {(hint || dragTarget) && !selected && (
-        <div
-          className={cn("pointer-events-none absolute inset-[2%] rounded-[1.8rem]", !reducedMotion && "anim-ring")}
-          style={{
-            border: dragTarget ? "3px solid rgba(79,227,163,0.98)" : "2.5px solid rgba(255,210,63,0.8)",
-            boxShadow: dragTarget
-              ? "0 0 22px rgba(79,227,163,0.55)"
-              : "0 0 16px rgba(255,210,63,0.38)",
-          }}
-        />
-      )}
-
-      {/* powered hint — source */}
+      {/* ---------- SOURCE BOTTLE "1": Golden Spotlight Aura + Shelf Ring + Badge "1" + Cartoon Tap Hand ---------- */}
       {hintSource && (
         <>
+          {/* Radiant golden feathered starburst halo behind Bottle 1 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 200 280"
+            className={cn(
+              "pointer-events-none absolute -inset-x-[48%] -inset-y-[18%] z-0 h-[136%] w-[196%] overflow-visible",
+              !reducedMotion && "anim-hint-aura",
+            )}
+          >
+            <defs>
+              <radialGradient id={`gold-spot-${data.id}`} cx="50%" cy="52%" r="50%">
+                <stop offset="0%" stopColor="#fff8c4" stopOpacity="0.9" />
+                <stop offset="34%" stopColor="#ffd447" stopOpacity="0.52" />
+                <stop offset="68%" stopColor="#ffae1f" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#ffae1f" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id={`gold-ray-${data.id}`} cx="100" cy="146" r="96" gradientUnits="userSpaceOnUse">
+                <stop offset="14%" stopColor="#fff7bf" stopOpacity="0.52" />
+                <stop offset="56%" stopColor="#ffd84d" stopOpacity="0.22" />
+                <stop offset="96%" stopColor="#ffb824" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse cx="100" cy="146" rx="92" ry="122" fill={`url(#gold-spot-${data.id})`} />
+            {/* Soft feather-faded golden sunbeams */}
+            <g fill={`url(#gold-ray-${data.id})`}>
+              <polygon points="100,146 6,96 18,74" />
+              <polygon points="100,146 2,148 5,124" />
+              <polygon points="100,146 12,196 26,214" />
+              <polygon points="100,146 46,42 68,30" />
+              <polygon points="100,146 154,42 132,30" />
+              <polygon points="100,146 194,96 182,74" />
+              <polygon points="100,146 198,148 195,124" />
+              <polygon points="100,146 188,196 174,214" />
+            </g>
+            {/* Subtle warm golden sparkles */}
+            <g fill="#fffbe0" opacity="0.88">
+              <path d="M28 118 L30 123 L35 125 L30 127 L28 132 L26 127 L21 125 L26 123 Z" />
+              <path d="M172 104 L173.8 108.2 L178 110 L173.8 111.8 L172 116 L170.2 111.8 L166 110 L170.2 108.2 Z" />
+              <circle cx="38" cy="176" r="2.2" />
+              <circle cx="164" cy="166" r="2" />
+            </g>
+          </svg>
+
+          {/* Golden glowing concentric ellipse ring on the shelf directly beneath Bottle 1 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 120 30"
+            className={cn(
+              "pointer-events-none absolute inset-x-[-8%] -bottom-2.5 z-10 mx-auto h-[18px] w-[116%] overflow-visible",
+              !reducedMotion && "anim-hint-halo",
+            )}
+          >
+            <defs>
+              <radialGradient id={`gold-ring-glow-${data.id}`} cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#ffe47a" stopOpacity="0.46" />
+                <stop offset="70%" stopColor="#ffc82c" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#ffc82c" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse cx="60" cy="15" rx="55" ry="11.5" fill={`url(#gold-ring-glow-${data.id})`} />
+            <ellipse
+              cx="60"
+              cy="15"
+              rx="49"
+              ry="9"
+              fill="none"
+              stroke="#ffd84d"
+              strokeWidth="2.3"
+              opacity="0.96"
+            />
+            <ellipse
+              cx="60"
+              cy="15"
+              rx="35"
+              ry="5.8"
+              fill="none"
+              stroke="#fff4a8"
+              strokeWidth="1.5"
+              opacity="0.82"
+            />
+          </svg>
+
+          {/* Glowing golden circular badge "1" anchored near lower base */}
           <div
-            className="anim-ring pointer-events-none absolute inset-[1%] rounded-[1.8rem]"
-            style={{ border: "3px solid rgba(255,210,63,0.95)", boxShadow: "0 0 20px rgba(255,210,63,0.55)" }}
-          />
-          <div className="anim-hint pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2">
-            <svg width="24" height="15" viewBox="0 0 24 15" fill="none">
-              <path d="M2.5 2 L12 12 L21.5 2" stroke="#ffd23f" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+            data-hint-badge="source"
+            className="pointer-events-none absolute bottom-2.5 left-1/2 z-30 -translate-x-1/2"
+          >
+            <span
+              className="font-display inline-flex h-[28px] w-[28px] items-center justify-center rounded-full text-[14.5px] leading-none font-black"
+              style={{
+                background: selected
+                  ? "linear-gradient(180deg, #c2ffe4 0%, #3ee296 55%, #12a666 100%)"
+                  : "linear-gradient(180deg, #fff9c4 0%, #ffd23f 54%, #e5930b 100%)",
+                color: selected ? "#05331d" : "#3a1b04",
+                border: "2.3px solid #fffdf0",
+                boxShadow: selected
+                  ? "0 0 15px rgba(72,240,164,0.96), 0 2px 6px rgba(10,36,24,0.52)"
+                  : "0 0 16px rgba(255,214,68,0.98), 0 2px 6px rgba(42,16,8,0.5)",
+              }}
+            >
+              {selected ? "✓" : "1"}
+            </span>
+          </div>
+
+          {/* Cute white cartoon tapping hand pointing at lower-right rim of badge "1" (hides once bottle is picked up) */}
+          {!selected && (
+            <div
+              data-hint-hand="true"
+              className={cn(
+                "pointer-events-none absolute -bottom-3.5 left-[55%] z-[38]",
+                !reducedMotion && "anim-hint-tap-hand",
+              )}
+            >
+              <svg
+                width="44"
+                height="46"
+                viewBox="0 0 56 58"
+                fill="none"
+                aria-hidden="true"
+                style={{ filter: "drop-shadow(0 3px 6px rgba(15,23,42,0.48))" }}
+              >
+                {/* Cute curved tap-motion arcs above pointing fingertip */}
+                <path
+                  d="M14 5 C19 4, 24 7, 26 12"
+                  stroke="#ffffff"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  opacity="0.92"
+                />
+                <path
+                  d="M19 2 C25 2, 30 6, 31 11"
+                  stroke="#fff5b8"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  opacity="0.72"
+                />
+                {/* Crisp white cartoon glove/hand with index finger pointing up-left */}
+                <path
+                  d="M13 13 C11.2 14.8, 11.4 17.6, 13.4 19.6 L21.5 27.4 L17.4 27.6 C14.6 27.8, 13.2 30.8, 15 33.2 L23.2 44.2 C26.6 48.8, 33.4 50.6, 39 48.2 C44.6 45.8, 47.4 39.2, 44.8 33.4 L40.2 23.4 C39 20.8, 36.2 20, 34 21.2 L33.2 21.7 C32.6 19.2, 29.8 18.2, 27.6 19.4 L26.9 19.8 L19.2 12.6 C17.3 10.8, 14.6 11.4, 13 13 Z"
+                  fill="#ffffff"
+                  stroke="#2a1742"
+                  strokeWidth="3.2"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+                {/* Subtle soft shading + finger crease lines */}
+                <path
+                  d="M27.2 20.6 L32 28.4 M33.4 22.4 L37.6 30"
+                  stroke="#c8c2de"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M25.5 44.5 C29.5 47.2, 35.8 47.4, 40.4 44.4"
+                  stroke="#dcd8ed"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ---------- DESTINATION BOTTLE "2": Emerald Spotlight Aura + Bouncing Double Chevrons + Badge "2" + Shelf Ring ---------- */}
+      {hintTarget && (
+        <>
+          {/* Vibrant emerald-green feathered starburst halo & twinkling sparkles behind Bottle 2 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 200 280"
+            className={cn(
+              "pointer-events-none absolute -inset-x-[48%] -inset-y-[18%] z-0 h-[136%] w-[196%] overflow-visible",
+              !reducedMotion && "anim-hint-aura",
+            )}
+          >
+            <defs>
+              <radialGradient id={`emerald-spot-${data.id}`} cx="50%" cy="54%" r="50%">
+                <stop offset="0%" stopColor="#b0ffdc" stopOpacity={hintReadyToPour ? "0.94" : "0.84"} />
+                <stop offset="36%" stopColor="#32e390" stopOpacity={hintReadyToPour ? "0.54" : "0.44"} />
+                <stop offset="70%" stopColor="#14b86e" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#14b86e" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id={`emerald-ray-${data.id}`} cx="100" cy="150" r="96" gradientUnits="userSpaceOnUse">
+                <stop offset="14%" stopColor="#b8ffe0" stopOpacity="0.48" />
+                <stop offset="56%" stopColor="#34e895" stopOpacity="0.2" />
+                <stop offset="96%" stopColor="#14b86e" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse cx="100" cy="150" rx="92" ry="122" fill={`url(#emerald-spot-${data.id})`} />
+            {/* Soft feather-faded emerald light rays */}
+            <g fill={`url(#emerald-ray-${data.id})`}>
+              <polygon points="100,150 6,100 18,78" />
+              <polygon points="100,150 2,152 5,128" />
+              <polygon points="100,150 12,200 26,218" />
+              <polygon points="100,150 46,46 68,34" />
+              <polygon points="100,150 154,46 132,34" />
+              <polygon points="100,150 194,100 182,78" />
+              <polygon points="100,150 198,152 195,128" />
+              <polygon points="100,150 188,200 174,218" />
+            </g>
+            {/* Twinkling emerald 4-point sparkles */}
+            <g fill="#dcffef" opacity="0.92">
+              <path d="M26 154 L28.2 159.8 L34 162 L28.2 164.2 L26 170 L23.8 164.2 L18 162 L23.8 159.8 Z" />
+              <path d="M174 132 L176.4 138.6 L183 141 L176.4 143.4 L174 150 L171.6 143.4 L165 141 L171.6 138.6 Z" />
+              <circle cx="38" cy="112" r="2.2" />
+              <circle cx="164" cy="182" r="2.4" />
+              <circle cx="168" cy="100" r="1.8" />
+            </g>
+          </svg>
+
+          {/* Glowing, bouncing stacked double downward emerald chevrons snugly above the open bottle neck */}
+          <div
+            data-hint-chevron="true"
+            className={cn(
+              "pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2",
+              !reducedMotion && "anim-hint-chevron",
+            )}
+          >
+            <svg
+              width="30"
+              height="28"
+              viewBox="0 0 32 30"
+              fill="none"
+              aria-hidden="true"
+              style={{
+                filter: hintReadyToPour
+                  ? "drop-shadow(0 0 8px rgba(100,255,186,0.98)) drop-shadow(0 2px 4px rgba(6,40,24,0.55))"
+                  : "drop-shadow(0 0 6px rgba(72,240,164,0.92)) drop-shadow(0 2px 4px rgba(6,40,24,0.45))",
+              }}
+            >
+              {/* Upper chevron */}
+              <path
+                d="M7 5 L16 13.5 L25 5"
+                stroke="#8effcb"
+                strokeWidth="4.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.78"
+              />
+              {/* Lower brighter glowing chevron */}
+              <path
+                d="M6.5 15 L16 24.5 L25.5 15"
+                stroke="#36ea96"
+                strokeWidth="4.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M7.5 15.2 L16 23.4 L24.5 15.2"
+                stroke="#e0fff0"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.92"
+              />
             </svg>
+          </div>
+
+          {/* Emerald-green glowing concentric ellipse ring on the shelf directly beneath Bottle 2 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 120 30"
+            className={cn(
+              "pointer-events-none absolute inset-x-[-8%] -bottom-2.5 z-10 mx-auto h-[18px] w-[116%] overflow-visible",
+              !reducedMotion && "anim-hint-halo",
+            )}
+            style={{ animationDelay: "0.25s" }}
+          >
+            <defs>
+              <radialGradient id={`emerald-ring-glow-${data.id}`} cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#68ffb8" stopOpacity="0.48" />
+                <stop offset="70%" stopColor="#26d986" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#26d986" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <ellipse cx="60" cy="15" rx="55" ry="11.5" fill={`url(#emerald-ring-glow-${data.id})`} />
+            <ellipse
+              cx="60"
+              cy="15"
+              rx="49"
+              ry="9"
+              fill="none"
+              stroke="#46f09e"
+              strokeWidth="2.3"
+              opacity="0.96"
+            />
+            <ellipse
+              cx="60"
+              cy="15"
+              rx="35"
+              ry="5.8"
+              fill="none"
+              stroke="#c2ffe3"
+              strokeWidth="1.5"
+              opacity="0.82"
+            />
+          </svg>
+
+          {/* Glowing emerald-green circular badge "2" anchored near lower base */}
+          <div
+            data-hint-badge="target"
+            className="pointer-events-none absolute bottom-2.5 left-1/2 z-30 -translate-x-1/2"
+          >
+            <span
+              className="font-display inline-flex h-[28px] w-[28px] items-center justify-center rounded-full text-[14.5px] leading-none font-black"
+              style={{
+                background: hintReadyToPour
+                  ? "linear-gradient(180deg, #ccffe8 0%, #42eb9c 52%, #11a866 100%)"
+                  : "linear-gradient(180deg, #b8ffe0 0%, #3be095 54%, #139e62 100%)",
+                color: "#04331d",
+                border: "2.3px solid #ecfff7",
+                boxShadow: hintReadyToPour
+                  ? "0 0 18px rgba(72,255,174,0.98), 0 2px 6px rgba(6,40,24,0.52)"
+                  : "0 0 16px rgba(58,235,152,0.94), 0 2px 6px rgba(6,40,24,0.5)",
+              }}
+            >
+              2
+            </span>
           </div>
         </>
       )}
 
-      {/* powered hint — destination */}
-      {hintTarget && (
-        <div
-          className="anim-ring pointer-events-none absolute inset-[1%] rounded-[1.8rem]"
-          style={{ border: "3px solid rgba(164,230,61,0.95)", boxShadow: "0 0 20px rgba(164,230,61,0.55)", animationDelay: "0.3s" }}
-        />
-      )}
-
-      {/* subtle selection ground pulse (no heavy blur halo for mobile 60fps) */}
-      {selected && (
+      {/* subtle selection ground pulse (suppressed when hintSource shelf spotlight is already active) */}
+      {selected && !hintSource && (
         <div
           className={cn("pointer-events-none absolute -bottom-3 left-1/2 h-4 w-[74%] -translate-x-1/2 rounded-[50%]", !reducedMotion && "anim-ring")}
           style={{
@@ -494,20 +779,29 @@ export default function Bottle({
       <div
         key={completeSignal > 0 ? `done-${completeSignal}` : "idle"}
         className={cn(
-          "bottle-wrap",
+          "bottle-wrap relative z-10",
           selected && !reducedMotion && "anim-bob",
           selected && reducedMotion && "-translate-y-4",
+          !selected && hintSource && !pourShift && !reducedMotion && "anim-hint-float",
+          !selected && hintSource && !pourShift && reducedMotion && "-translate-y-2",
           celebrate && !reducedMotion && "anim-celebrate",
           completeSignal > 0 && !celebrate && !reducedMotion && "anim-lock-pop",
-          !selected && !pourShift && hover && "-translate-y-2",
+          !selected && !hintSource && !pourShift && hover && "-translate-y-2",
         )}
         style={{
-          filter:
-            selected && topColor
-              ? `drop-shadow(0 0 14px ${topColor.color})`
-              : completed && topColor
-                ? `drop-shadow(0 0 10px ${topColor.color}88)`
-                : undefined,
+          filter: hintSource
+            ? selected
+              ? "drop-shadow(0 0 7px rgba(140,255,204,0.95)) drop-shadow(0 0 20px rgba(34,218,136,0.72))"
+              : "drop-shadow(0 0 7px rgba(255,244,170,0.96)) drop-shadow(0 0 22px rgba(255,198,42,0.82))"
+            : hintTarget
+              ? hintReadyToPour
+                ? "drop-shadow(0 0 8px rgba(154,255,212,0.98)) drop-shadow(0 0 24px rgba(38,236,146,0.88))"
+                : "drop-shadow(0 0 7px rgba(140,255,204,0.95)) drop-shadow(0 0 20px rgba(32,224,136,0.78))"
+              : selected && topColor
+                ? `drop-shadow(0 0 14px ${topColor.color})`
+                : completed && topColor
+                  ? `drop-shadow(0 0 10px ${topColor.color}88)`
+                  : undefined,
           animationDelay: celebrate ? `${(index * 80) % 640}ms` : undefined,
         }}
       >
@@ -522,10 +816,6 @@ export default function Bottle({
                 <stop offset="0.3" stopColor={darkTheme ? "rgba(180,220,255,0.08)" : "rgba(255,216,240,0.08)"} />
                 <stop offset="0.72" stopColor="rgba(255,255,255,0.04)" />
                 <stop offset="1" stopColor={darkTheme ? "rgba(190,230,255,0.22)" : "rgba(255,216,240,0.22)"} />
-              </linearGradient>
-              <linearGradient id={`dark-${data.id}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#26303d" />
-                <stop offset="1" stopColor="#0a0e14" />
               </linearGradient>
               <linearGradient id={`shimmer-${data.id}`} x1="0" y1="0" x2="1" y2="0">
                 <stop offset="0" stopColor="rgba(255,255,255,0)" />
@@ -598,7 +888,7 @@ export default function Bottle({
                           </g>
                         )}
                         {/* Color-blind & low-brightness geometric symbol */}
-                        {h >= 15 && !data.sink && (
+                        {h >= 15 && (
                           <LiquidSymbolMark
                             symbol={liq.symbol}
                             cx={50}
@@ -667,7 +957,7 @@ export default function Bottle({
                   x2={73}
                   y1={y}
                   y2={y}
-                  stroke={data.sink ? "rgba(233,242,247,0.14)" : "rgba(233,242,247,0.28)"}
+                  stroke="rgba(233,242,247,0.28)"
                   strokeWidth={1.5}
                   strokeLinecap="round"
                 />
@@ -677,7 +967,7 @@ export default function Bottle({
             {/* glass body with chunky outline */}
             <path
               d={geom.outer}
-              fill={data.sink ? `url(#dark-${data.id})` : `url(#glass-${data.id})`}
+              fill={`url(#glass-${data.id})`}
               stroke={outline}
               strokeWidth={5}
               strokeLinejoin="round"
@@ -690,73 +980,28 @@ export default function Bottle({
               strokeLinejoin="round"
             />
 
-            {data.sink ? (
-              <g>
-                {/* hazard stripes */}
-                <g clipPath={`url(#${gid})`}>
-                  <rect x={10} y={92} width={80} height={7} fill="#f5b62e" opacity={0.85} transform="skewX(-18)" />
-                  <rect x={10} y={103} width={80} height={7} fill="#f5b62e" opacity={0.85} transform="skewX(-18)" />
-                </g>
-                {/* drain grate */}
-                {[128, 143, 158].map((y) => (
-                  <rect key={y} x={35} y={y} width={30} height={5.5} rx={2.75} fill="#04070b" stroke="#3a4350" strokeWidth={1.2} />
-                ))}
-                {/* vortex swirl when swallowing liquid */}
-                {sinkSwirlSignal > 0 && !reducedMotion && (
-                  <g key={`swirl-${sinkSwirlSignal}`} className="anim-sink-swirl">
-                    <path
-                      d="M50 124 A 16 16 0 1 1 36 146 M50 130 A 10 10 0 1 1 42 145"
-                      fill="none"
-                      stroke="#7ee0f0"
-                      strokeWidth={3}
-                      strokeLinecap="round"
-                    />
-                  </g>
-                )}
-                {/* live sink fill counter */}
-                <rect x={31} y={171} width={38} height={17} rx={6} fill="#0c121a" stroke="#4f5f70" strokeWidth={1.4} />
-                <text
-                  x={50}
-                  y={183}
-                  textAnchor="middle"
-                  fill={data.units.length >= data.capacity ? "#ff6b5e" : "#cfe4f5"}
-                  fontSize={10.5}
-                  fontWeight={800}
-                  fontFamily="var(--font-display)"
-                >
-                  {data.units.length}/{data.capacity}
-                </text>
-                {/* lock */}
-                <g stroke="#8a96a6" strokeWidth={2} fill="none" strokeLinecap="round">
-                  <rect x={43} y={197} width={14} height={10.5} rx={2.5} fill="#1a222c" />
-                  <path d="M46 197 v-3.4 a4 4 0 0 1 8 0 v3.4" />
-                </g>
-                <rect x={geom.lipX} y={geom.lipY} width={geom.lipW} height={9} rx={4.5} fill="#33414f" stroke={outline} strokeWidth={3.4} />
-              </g>
-            ) : (
-              <g>
-                {/* Bottle lip */}
-                <rect
-                  x={geom.lipX}
-                  y={geom.lipY}
-                  width={geom.lipW}
-                  height={9}
-                  rx={4.5}
-                  fill={darkTheme ? "rgba(195,235,255,0.28)" : "rgba(255,216,240,0.26)"}
-                  stroke={outline}
-                  strokeWidth={3.4}
-                />
-                {/* Cork / Cap micro-celebration when bottle is completely sorted! */}
-                {completed && <CapStopper style={capStyle} lipY={geom.lipY} outline={outline} />}
-                {/* shoulder glint */}
-                <circle cx={44} cy={geom.bodyTop - 14} r={2.2} fill="rgba(255,255,255,0.55)" />
-                <circle cx={47.5} cy={geom.bodyTop - 19} r={1.1} fill="rgba(255,255,255,0.72)" />
-              </g>
-            )}
+            <g>
+              {/* Bottle lip */}
+              <rect
+                x={geom.lipX}
+                y={geom.lipY}
+                width={geom.lipW}
+                height={9}
+                rx={4.5}
+                fill={darkTheme ? "rgba(195,235,255,0.28)" : "rgba(255,216,240,0.26)"}
+                stroke={outline}
+                strokeWidth={3.4}
+              />
+              {/* Cork / Cap micro-celebration when bottle is completely sorted! */}
+              {completed && <CapStopper style={capStyle} lipY={geom.lipY} outline={outline} />}
+              {/* shoulder glint */}
+              <circle cx={44} cy={geom.bodyTop - 14} r={2.2} fill="rgba(255,255,255,0.55)" />
+              <circle cx={47.5} cy={geom.bodyTop - 19} r={1.1} fill="rgba(255,255,255,0.72)" />
+            </g>
           </svg>
 
-          {/* pour-hint chevron */}
-          {selected && (
+          {/* pour-hint chevron (suppressed when hintSource badge is already displayed) */}
+          {selected && !hintSource && (
             <div className={cn("pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2", !reducedMotion && "anim-hint")}>
               <svg width="24" height="15" viewBox="0 0 24 15" fill="none">
                 <path d="M2.5 2 L12 12 L21.5 2" stroke="#ffb454" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />

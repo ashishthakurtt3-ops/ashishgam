@@ -1,12 +1,14 @@
 {
-  "name": "react-vite-tailwind",
+  "name": "pourfect-water-sort",
+  "description": "Pourfect: Water Sort — the endless water sort puzzle.",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource/fredoka": "^5.3.1",

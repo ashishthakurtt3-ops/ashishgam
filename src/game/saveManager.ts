@@ -43,8 +43,10 @@ export interface ProgressSave {
 export interface DealSnap {
   u: string[]; // units per bottle as digit strings
   c: number[];
-  s: boolean[];
 }
+
+export const FREE_UNDOS_PER_LEVEL = 5;
+export const AD_UNDO_REFILL = 1;
 
 export interface MidSave {
   v: number;
@@ -53,6 +55,7 @@ export interface MidSave {
   moves: number;
   history: DealSnap[]; // capped undo stack
   extraUsed: number;
+  undosRemaining?: number;
   ts: number;
 }
 
@@ -96,7 +99,6 @@ export interface StatsSave {
   totalPours: number;
   bottlesCompleted: number;
   fastestClearMs: number | null;
-  sinkLevelsCleared: number;
 }
 
 export interface PowerupsSave {
@@ -146,7 +148,7 @@ export function defaultSettings(): SettingsSave {
     haptics: true,
     adPersonalization: true,
     tutDone: false,
-    quickPour: true,
+    quickPour: false,
     colorBlind: false,
     reducedMotion: prefersReduced,
   };
@@ -161,12 +163,17 @@ export function defaultStats(): StatsSave {
     totalPours: 0,
     bottlesCompleted: 0,
     fastestClearMs: null,
-    sinkLevelsCleared: 0,
   };
 }
 
+export const STARTER_POWERUPS: Readonly<PowerupsSave> = {
+  hints: 2,
+  bottles: 1,
+  skips: 0,
+};
+
 export function defaultPowerups(): PowerupsSave {
-  return { hints: 3, bottles: 1, skips: 1 };
+  return { ...STARTER_POWERUPS };
 }
 
 function defaultBundle(): SaveBundle {
@@ -195,18 +202,24 @@ function isValidProgress(x: unknown): x is ProgressSave {
 }
 
 function isValidMid(x: unknown): x is MidSave {
-  const o = x as MidSave;
-  return (
-    !!o &&
-    o.v === V &&
-    Number.isFinite(o.level) &&
-    !!o.deal &&
-    Array.isArray(o.deal.u) &&
-    Array.isArray(o.deal.c) &&
-    Array.isArray(o.deal.s) &&
-    o.deal.u.length === o.deal.c.length &&
-    Array.isArray(o.history)
-  );
+  const o = x as MidSave & { deal?: { s?: boolean[] } };
+  if (
+    !o ||
+    o.v !== V ||
+    !Number.isFinite(o.level) ||
+    !o.deal ||
+    !Array.isArray(o.deal.u) ||
+    !Array.isArray(o.deal.c) ||
+    o.deal.u.length !== o.deal.c.length ||
+    !Array.isArray(o.history)
+  ) {
+    return false;
+  }
+  // Discard legacy mid-game saves that contained now-removed Sink bottles
+  if (Array.isArray(o.deal.s) && o.deal.s.some(Boolean)) {
+    return false;
+  }
+  return true;
 }
 
 function normalizeDaily(x: unknown): DailySave {
@@ -242,7 +255,7 @@ function normalizeSettings(x: unknown): SettingsSave {
     haptics: typeof o.haptics === "boolean" ? o.haptics : base.haptics,
     adPersonalization: typeof o.adPersonalization === "boolean" ? o.adPersonalization : true,
     tutDone: typeof o.tutDone === "boolean" ? o.tutDone : false,
-    quickPour: typeof o.quickPour === "boolean" ? o.quickPour : false,
+    quickPour: false,
     colorBlind: typeof o.colorBlind === "boolean" ? o.colorBlind : false,
     reducedMotion: typeof o.reducedMotion === "boolean" ? o.reducedMotion : base.reducedMotion,
   };
@@ -273,7 +286,6 @@ function normalizeStats(x: unknown): StatsSave {
       typeof o.fastestClearMs === "number" && Number.isFinite(o.fastestClearMs) && o.fastestClearMs > 0
         ? o.fastestClearMs
         : null,
-    sinkLevelsCleared: Number.isFinite(o.sinkLevelsCleared) ? Math.max(0, o.sinkLevelsCleared as number) : 0,
   };
 }
 
@@ -520,7 +532,6 @@ export function serializeDeal(deal: Deal): DealSnap {
   return {
     u: deal.map((b) => b.units.join("")),
     c: deal.map((b) => b.capacity),
-    s: deal.map((b) => b.sink),
   };
 }
 
@@ -529,7 +540,6 @@ export function deserializeDeal(snap: DealSnap): Deal {
     id: i,
     capacity: snap.c[i],
     units: units === "" ? [] : units.split("").map(Number),
-    sink: snap.s[i],
   }));
 }
 

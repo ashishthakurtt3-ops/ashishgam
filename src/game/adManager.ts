@@ -25,11 +25,13 @@ import {
   type BridgeInterstitialState,
   type BridgeRewardedState,
 } from "../utils/playgamaBridge";
+import { AD_UNDO_REFILL } from "./saveManager";
 
-export type RewardKind = "hint" | "bottle" | "skip";
+export type RewardKind = "hint" | "bottle" | "skip" | "undo";
 export type AdOutcome = "rewarded" | "cancelled" | "unavailable";
 
 export const INTERSTITIAL_VICTORY_CADENCE = 3;
+export const SKIP_ADS_REQUIRED = 2;
 
 export interface RewardedCallbacks {
   /** Fired immediately when an ad request starts (`true`) and when it settles on `'closed'`/`'failed'` (`false`). */
@@ -55,6 +57,80 @@ export function isRewardedAvailable(): boolean {
 
 export function isRewardedDisabledByHost(): boolean {
   return isRewardedExplicitlyUnsupported();
+}
+
+/**
+ * True when running outside a real Playgama host that explicitly disabled
+ * rewarded ads (e.g., standalone browser or mock platform without native ads),
+ * so 0-stock rewarded buttons remain visible and testable.
+ */
+export function isRewardedLocalPreview(): boolean {
+  if (isRewardedExplicitlyUnsupported()) return false;
+  return !isRewardedSupported();
+}
+
+export function advanceSkipAdProgress(current: 0 | 1): {
+  nextProgress: 0 | 1;
+  shouldSkip: boolean;
+  toastMessage?: string;
+} {
+  if (current === 0) {
+    return {
+      nextProgress: 1,
+      shouldSkip: false,
+      toastMessage: "1/2 Ads watched — watch 1 more to skip",
+    };
+  }
+  return {
+    nextProgress: 0,
+    shouldSkip: true,
+  };
+}
+
+export function resolveUndoAfterAdReward(
+  currentUndos: number,
+  hasHistory: boolean,
+): { nextUndos: number; shouldExecuteUndo: boolean } {
+  const refilled = Math.min(9, Math.max(0, currentUndos) + AD_UNDO_REFILL);
+  if (!hasHistory) {
+    return { nextUndos: refilled, shouldExecuteUndo: false };
+  }
+  return {
+    nextUndos: Math.max(0, refilled - 1),
+    shouldExecuteUndo: true,
+  };
+}
+
+export interface UndoButtonState {
+  disabled: boolean;
+  count?: number;
+  showAdBadge: boolean;
+}
+
+export function computeUndoButtonState(params: {
+  historyLength: number;
+  undosRemaining: number;
+  busy: boolean;
+  winOpen: boolean;
+  isAdShowing: boolean;
+  rewardedDisabledByHost: boolean;
+}): UndoButtonState {
+  const { historyLength, undosRemaining, busy, winOpen, isAdShowing, rewardedDisabledByHost } = params;
+  if (historyLength <= 0) {
+    return { disabled: true, count: undefined, showAdBadge: false };
+  }
+  if (undosRemaining > 0) {
+    return {
+      disabled: busy || winOpen || isAdShowing,
+      count: undosRemaining,
+      showAdBadge: false,
+    };
+  }
+  return {
+    disabled: busy || winOpen || isAdShowing || rewardedDisabledByHost,
+    count: undefined,
+    showAdBadge: !rewardedDisabledByHost,
+  };
 }
 
 export function isInterstitialAvailable(): boolean {

@@ -128,7 +128,7 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
       label: "Chapter Finale",
       shortLabel: "Finale",
       color: TIER_COLOR.god,
-      reward: { hints: 2, bottles: 1, skips: 1 },
+      reward: { hints: 1, bottles: 0, skips: 0 },
     };
   }
   if (mod10 === 0) {
@@ -139,7 +139,7 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
         label: "God Boss",
         shortLabel: "God Boss",
         color: TIER_COLOR.god,
-        reward: { hints: 2, bottles: 1, skips: 1 },
+        reward: { hints: 1, bottles: 0, skips: 0 },
       };
     }
     return {
@@ -148,10 +148,10 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
       label: "Super Hard Boss",
       shortLabel: "Boss",
       color: TIER_COLOR.super,
-      reward: { hints: 1, bottles: 1, skips: 0 },
+      reward: { hints: 1, bottles: 0, skips: 0 },
     };
   }
-  // mod10 === 5
+  // mod10 === 5: milestone challenge badge without free power-up drops
   if (tier === "god") {
     return {
       kind: "miniboss",
@@ -159,7 +159,7 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
       label: "God Mini-Boss",
       shortLabel: "Mini-Boss",
       color: TIER_COLOR.god,
-      reward: { hints: 2, bottles: 1, skips: 0 },
+      reward: { hints: 0, bottles: 0, skips: 0 },
     };
   }
   if (tier === "super") {
@@ -169,7 +169,7 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
       label: "Super Mini-Boss",
       shortLabel: "Mini-Boss",
       color: TIER_COLOR.super,
-      reward: { hints: 1, bottles: 1, skips: 0 },
+      reward: { hints: 0, bottles: 0, skips: 0 },
     };
   }
   return {
@@ -178,8 +178,19 @@ export function milestoneForLevel(id: number): MilestoneInfo | null {
     label: "Hard Challenge",
     shortLabel: "Challenge",
     color: TIER_COLOR.hard,
-    reward: { hints: 1, bottles: 0, skips: 0 },
+    reward: { hints: 0, bottles: 0, skips: 0 },
   };
+}
+
+/**
+ * Rare career free drops: strictly +1 Hint on Boss levels (every 10th level).
+ * Regular levels and 3★ clears do not grant free power-ups.
+ */
+export function careerClearRewardForLevel(id: number): MilestoneReward | null {
+  if (id >= 10 && id % 10 === 0) {
+    return { hints: 1, bottles: 0, skips: 0 };
+  }
+  return null;
 }
 
 export function formatMilestoneReward(r: MilestoneReward): string {
@@ -255,7 +266,6 @@ export function parTarget(id: number): number {
 export function difficultyScore(
   stats: SolveStats,
   colors: number,
-  sinks: number,
   empties: number,
   smalls: number,
 ): number {
@@ -267,7 +277,6 @@ export function difficultyScore(
       stats.misleading * 1.2 +
       stats.forced * 0.8 +
       colors * 3 +
-      sinks * 4 +
       smalls * 2 +
       spacePressure,
   );

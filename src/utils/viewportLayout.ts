@@ -1,16 +1,21 @@
 /**
- * Global 9:16 stage viewport layout math supporting every aspect ratio from 9:32 to 32:9.
+ * Fixed-Resolution Uniform Scaling ("Fit with Background") layout system.
+ *
+ * Logical stage dimensions are locked to 430x844 across Mobile, Tablet, and Desktop:
+ *   const scale = Math.min(vw / 430, vh / 844);
  *
  * Guarantees:
- * - Single global stage width locked to `min(vw, vh * 0.5625)` matching `.game-stage`.
- * - >= 56px top-corner safe clearance (`TOP_SAFE_CLEARANCE_PX = 60`) for native overlays.
- * - Single deterministic bottle-count row rule (`<=5` -> 1 row, `6..10` -> 2 rows, `11+` -> 3 rows)
- *   so bottle layouts never flip to 1x9 on desktop or clip on tablets/phones.
- * - Strict scaling within measured ResizeObserver playfield bounds with zero clipping.
+ * - Uniform scaling preserves identical visual proportions, button positions, and
+ *   foreground art across every viewport (360x640, 390x844, 768x1024, 1280x720, 1920x1080).
+ * - >= 56px top-corner safe clearance (`TOP_SAFE_CLEARANCE_PX = 56`) inside the 430x844 stage.
+ * - Fixed 88px bottom action dock (`GAMEPLAY_DOCK_HEIGHT_PX = 88`) on Gameplay.
+ * - Single deterministic bottle-count row rule (<=5 -> 1 row, 6..10 -> 2 rows, 11+ -> 3 rows).
  */
 
-export const TOP_SAFE_CLEARANCE_PX = 60;
-export const STAGE_ASPECT_RATIO = 9 / 16; // 0.5625
+export const LOGICAL_STAGE_WIDTH = 430;
+export const LOGICAL_STAGE_HEIGHT = 844;
+export const TOP_SAFE_CLEARANCE_PX = 56;
+export const GAMEPLAY_DOCK_HEIGHT_PX = 88;
 
 export interface PlayfieldBounds {
   width: number;
@@ -18,13 +23,6 @@ export interface PlayfieldBounds {
 }
 
 export interface PlayfieldMetrics {
-  aspectRatio: number;
-  isUltraWide: boolean;
-  isUltraTall: boolean;
-  isLandscape: boolean;
-  compactHeader: boolean;
-  compactActionBar: boolean;
-  stageMaxWidth: number;
   rows: number[];
   bottleWidthPx: number;
   gapXPx: number;
@@ -34,19 +32,19 @@ export interface PlayfieldMetrics {
 }
 
 export interface StartScreenMetrics {
-  aspectRatio: number;
-  horizontalLayout: boolean;
-  compact: boolean;
   sceneHeightPx: number;
-  stageMaxWidth: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function computeStageWidth(vw: number, vh: number): number {
-  const safeW = Math.max(200, vw);
-  const safeH = Math.max(240, vh);
-  return Math.min(safeW, Math.floor(safeH * STAGE_ASPECT_RATIO));
+/**
+ * Uniform scale factor fitting the 430x844 logical stage cleanly inside any viewport
+ * without clipping or black bars (backed by full-bleed ambient sky backdrop).
+ */
+export function computeStageScale(vw: number, vh: number): number {
+  const safeW = Math.max(120, vw);
+  const safeH = Math.max(160, vh);
+  return Math.min(safeW / LOGICAL_STAGE_WIDTH, safeH / LOGICAL_STAGE_HEIGHT);
 }
 
 export function splitIntoRows(count: number, rowCount: number): number[] {
@@ -58,7 +56,7 @@ export function splitIntoRows(count: number, rowCount: number): number[] {
 }
 
 /**
- * Single consistent bottle-count-only row rule across ALL devices & aspect ratios:
+ * Single consistent bottle-count-only row rule across ALL levels:
  * - 1..5 bottles:  1 row  ([3], [4], [5])
  * - 6..10 bottles: 2 rows ([3,3], [4,3], [4,4], [5,4], [5,5])
  * - 11+ bottles:   3 rows ([4,4,3], [4,4,4], [5,4,4], [5,5,4])
@@ -71,77 +69,47 @@ export function rowsForBottleCount(bottleCount: number): number[] {
 }
 
 /**
- * Compute optimal bottle grid and container sizing locked inside `.game-stage`.
- * Accepts live ResizeObserver bounds from the center `<main>` playfield container
- * so bottles never clip or overlap on any device.
+ * Compute optimal bottle grid and spacing locked inside the 430x844 logical stage.
+ * Uses unscaled logical playfield dimensions (`el.clientWidth`, `el.clientHeight`).
  */
 export function computePlayfieldMetrics(
-  vw: number,
-  vh: number,
   bottleCount: number,
   measuredBounds?: PlayfieldBounds | null,
 ): PlayfieldMetrics {
-  const safeW = Math.max(200, vw);
-  const safeH = Math.max(240, vh);
-  const aspectRatio = safeW / safeH;
-
-  const isUltraWide = aspectRatio >= 1.85;
-  const isUltraTall = aspectRatio <= 0.45;
-  const isLandscape = aspectRatio > 1.1;
-
-  // Always match `.game-stage` width: min(100vw, calc(100dvh * 0.5625))
-  const stageMaxWidth = computeStageWidth(safeW, safeH);
-
-  const compactHeader = safeH < 600 || stageMaxWidth < 340;
-  const compactActionBar = safeH < 600 || stageMaxWidth < 340;
-
-  const headerHeightPx = TOP_SAFE_CLEARANCE_PX + (compactHeader ? 46 : 52);
-  const actionBarHeightPx = compactActionBar ? 78 : 88;
+  const headerHeightPx = TOP_SAFE_CLEARANCE_PX + 44; // 100px
+  const actionBarHeightPx = GAMEPLAY_DOCK_HEIGHT_PX; // 88px
 
   const hasMeasured =
     measuredBounds !== null &&
     measuredBounds !== undefined &&
-    measuredBounds.width >= 140 &&
-    measuredBounds.height >= 120;
+    measuredBounds.width >= 200 &&
+    measuredBounds.height >= 200;
 
-  const innerPadX = stageMaxWidth < 330 ? 16 : 24;
+  const innerPadX = 24;
   const availW = hasMeasured
-    ? Math.max(140, Math.min(stageMaxWidth, measuredBounds.width) - innerPadX)
-    : Math.max(140, stageMaxWidth - innerPadX);
+    ? Math.max(200, Math.min(LOGICAL_STAGE_WIDTH, measuredBounds.width) - innerPadX)
+    : LOGICAL_STAGE_WIDTH - innerPadX;
 
-  // Reserve shelf height + lift bob headroom inside the measured playfield box
-  const shelfAndHeadroom = safeH < 660 ? 34 : 46;
-  const rawAvailH = hasMeasured
-    ? Math.max(100, measuredBounds.height - shelfAndHeadroom)
-    : Math.max(100, safeH - headerHeightPx - actionBarHeightPx - shelfAndHeadroom);
-
-  // On ultra-tall screens (9:32), cap vertical bottle band height so rows stay comfortably grouped
-  const availH = isUltraTall ? Math.min(rawAvailH, Math.round(stageMaxWidth * 2.1)) : rawAvailH;
+  const shelfAndHeadroom = 62;
+  const availH = hasMeasured
+    ? Math.max(160, measuredBounds.height - shelfAndHeadroom)
+    : LOGICAL_STAGE_HEIGHT - headerHeightPx - actionBarHeightPx - shelfAndHeadroom;
 
   const rows = rowsForBottleCount(bottleCount);
   const maxCols = Math.max(1, ...rows);
   const rowCount = rows.length;
 
-  const gapXPx = stageMaxWidth < 330 ? 6 : maxCols >= 5 ? 8 : 12;
-  const gapYPx = compactActionBar ? 12 : rowCount >= 3 ? 16 : safeH < 700 ? 18 : 24;
+  const gapXPx = maxCols >= 5 ? 9 : 13;
+  const gapYPx = rowCount >= 3 ? 16 : 24;
 
   // Bottle SVG aspect ratio is 100x240 (2.4x) + lift bob & ground shadow clearance (2.62x)
   const byW = (availW - (maxCols - 1) * gapXPx) / maxCols;
   const byH = (availH - (rowCount - 1) * gapYPx) / (rowCount * 2.62);
   const maxBottleCap = rowCount >= 3 ? 68 : rowCount === 2 ? 78 : 86;
 
-  // Guarantee exact fit inside measured playfield bounds without clipping
-  const rawFit = Math.min(byW, byH);
-  const bottleWidthPx = Math.floor(clamp(rawFit, 24, maxBottleCap));
+  const bottleWidthPx = Math.floor(clamp(Math.min(byW, byH), 28, maxBottleCap));
 
   return {
-    aspectRatio,
-    isUltraWide,
-    isUltraTall,
-    isLandscape,
-    compactHeader,
-    compactActionBar,
-    stageMaxWidth,
     rows,
     bottleWidthPx,
     gapXPx,
@@ -152,27 +120,10 @@ export function computePlayfieldMetrics(
 }
 
 /**
- * Compute StartScreen layout strictly inside the centered 9:16 `.game-stage`.
+ * Compute StartScreen hero diorama height for the fixed 430x844 logical stage.
  */
-export function computeStartScreenMetrics(vw: number, vh: number): StartScreenMetrics {
-  const safeW = Math.max(200, vw);
-  const safeH = Math.max(240, vh);
-  const aspectRatio = safeW / safeH;
-  const stageMaxWidth = computeStageWidth(safeW, safeH);
-
-  // Always single-column vertical portrait composition inside `.game-stage`
-  const horizontalLayout = false;
-  const compact = safeH < 680 || stageMaxWidth < 350;
-
-  // Reserve room for top safe inset (60px), wordmark + subtitle (~80px), and CTA dock (~235px)
-  const remainingForDiorama = safeH - TOP_SAFE_CLEARANCE_PX - (compact ? 310 : 340);
-  const sceneHeightPx = Math.round(clamp(remainingForDiorama * 0.78, 72, 210));
-
+export function computeStartScreenMetrics(): StartScreenMetrics {
   return {
-    aspectRatio,
-    horizontalLayout,
-    compact,
-    sceneHeightPx,
-    stageMaxWidth,
+    sceneHeightPx: 210,
   };
 }

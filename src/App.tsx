@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { MemoBottle as Bottle } from "./components/Bottle";
-import ChapterScene, { BiomeShelf } from "./components/ChapterScene";
+import ChapterScene, { BiomeShelf, ChapterHorizonBackdrop } from "./components/ChapterScene";
 import LevelSelect from "./components/LevelSelect";
 import {
   CampaignCompleteOverlay,
@@ -20,37 +20,36 @@ import {
   Tutorial,
   WinOverlay,
 } from "./components/Overlays";
+import { START_SKY_GRADIENT } from "./components/StartHeroShowcase";
 import {
+  advanceSkipAdProgress,
+  computeUndoButtonState,
   isRewardedAvailable,
   isRewardedDisabledByHost,
+  isRewardedLocalPreview,
   maybeShowVictoryInterstitial,
+  resolveUndoAfterAdReward,
   showRewardedAd,
+  SKIP_ADS_REQUIRED,
   type RewardKind,
 } from "./game/adManager";
 import { track } from "./game/analytics";
-import {
-  disposeAudio,
-  installAudioUnlockListeners,
-  setAmbienceBiome,
-  setAmbienceEnabled,
-  setAudioMuted,
-  setPlatformAudioEnabled,
-  setVisibilityAudioPaused,
-  sfx,
-  startAmbience,
-  stopPourStream,
-} from "./game/audio";
+import { audioManager } from "./utils/audioManager";
 import { totalStarsEarned } from "./game/cosmetics";
 import {
+  applyDailyFirstClearReward,
   dailyTierFor,
   DAILY_POOL_SIZE,
   dateDiffDays,
   getDailyDef,
+  MAX_STREAK_FREEZES,
+  STREAK_FREEZE_INTERVAL_DAYS,
   todayKey,
   yesterdayKey,
   type DailyDef,
 } from "./game/dailyManager";
 import {
+  careerClearRewardForLevel,
   chapterForLevel,
   formatMilestoneReward,
   milestoneForLevel,
@@ -60,7 +59,25 @@ import {
   twoStarAt,
   type MilestoneInfo,
 } from "./game/difficulty";
-import { computeHint, type Hint } from "./game/hintManager";
+import {
+  advanceFlowChain,
+  computeNextUnlockProgress,
+  FLOW_CHAIN_IDLE,
+  flowCalloutForChain,
+  isSoftDeadEnd,
+  type FlowCallout,
+  type FlowChainState,
+  type NextUnlockProgress,
+} from "./game/flowHelpers";
+import {
+  advanceHintCombo,
+  computeHint,
+  formatHintComboBadge,
+  HINT_COMBO_IDLE,
+  startHintCombo,
+  type Hint,
+  type HintComboState,
+} from "./game/hintManager";
 import { cancelWarm, flushLevelCache, freshDeal, getLevelDef, warmLevels } from "./game/levelDatabase";
 import type { LevelDef } from "./game/levelGenerator";
 import { LIQUIDS } from "./game/levels";
@@ -73,6 +90,7 @@ import {
   defaultStats,
   deserializeDeal,
   flushAll,
+  FREE_UNDOS_PER_LEVEL,
   hydrateSaves,
   loadCosmetics,
   loadDaily,
@@ -95,19 +113,26 @@ import {
   type ProgressSave,
   type StatsSave,
 } from "./game/saveManager";
-import { legalMoves } from "./game/solver";
 import { DAILY_THEME, themeForChapter, type ChapterTheme, type ParticleKind } from "./game/themes";
 import { cloneDeal, isSolved, topRun, type BottleData, type Deal } from "./game/types";
+import { resolveBottleTap } from "./game/tapLogic";
 import {
   initPlaygamaBridge,
-  isBridgeActive,
   isGameHidden,
   isPlatformAudioEnabled,
   onBridgeAudioChange,
   onBridgeVisibilityChange,
   sendGameReady,
 } from "./utils/playgamaBridge";
-import { computePlayfieldMetrics, TOP_SAFE_CLEARANCE_PX, type PlayfieldBounds } from "./utils/viewportLayout";
+import {
+  computePlayfieldMetrics,
+  computeStageScale,
+  GAMEPLAY_DOCK_HEIGHT_PX,
+  LOGICAL_STAGE_HEIGHT,
+  LOGICAL_STAGE_WIDTH,
+  TOP_SAFE_CLEARANCE_PX,
+  type PlayfieldBounds,
+} from "./utils/viewportLayout";
 
 const MAX_EXTRA_BOTTLES = 2;
 const HISTORY_CAP = 60;
@@ -161,7 +186,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 function isBottleFullSorted(b: BottleData): boolean {
-  return !b.sink && b.units.length === b.capacity && b.units.every((u) => u === b.units[0]);
+  return b.units.length === b.capacity && b.units.every((u) => u === b.units[0]);
 }
 
 /* ---------- small UI pieces ---------- */
@@ -170,13 +195,13 @@ function ActionBtn({
   label,
   ariaLabel,
   ad = false,
-  showVideoTag = false,
+  adLabel = "AD",
   count,
+  activeBadge,
   lockedMsg,
-  compact = false,
-  emphasized = false,
   tone,
   disabled,
+  pulse = false,
   onClick,
   onLockedTap,
   children,
@@ -184,13 +209,13 @@ function ActionBtn({
   label: string;
   ariaLabel?: string;
   ad?: boolean;
-  showVideoTag?: boolean;
+  adLabel?: string;
   count?: number;
+  activeBadge?: string | null;
   lockedMsg?: string;
-  compact?: boolean;
-  emphasized?: boolean;
   tone: "wave" | "ghost" | "mint" | "coral";
   disabled?: boolean;
+  pulse?: boolean;
   onClick: () => void;
   onLockedTap?: (msg: string) => void;
   children: ReactNode;
@@ -198,13 +223,7 @@ function ActionBtn({
   const locked = !!lockedMsg;
   const hasCount = typeof count === "number";
   const accessibleName = ariaLabel ?? label;
-  const sizeClass = emphasized
-    ? compact
-      ? "h-11 w-11"
-      : "h-12 w-12"
-    : compact
-      ? "h-10 w-10"
-      : "h-[42px] w-[42px]";
+  const shouldPulse = pulse && !disabled && !locked;
 
   return (
     <button
@@ -213,11 +232,13 @@ function ActionBtn({
       aria-label={
         locked
           ? `${accessibleName} (locked)`
-          : hasCount && count > 0
-            ? `${accessibleName} (${count})`
-            : ad
-              ? `${accessibleName} (watch ad)`
-              : accessibleName
+          : activeBadge
+            ? `${accessibleName} (${activeBadge})`
+            : hasCount && count > 0
+              ? `${accessibleName} (${count})`
+              : ad
+                ? `${accessibleName} (${adLabel === "AD" ? "watch ad" : `watch ad ${adLabel}`})`
+                : accessibleName
       }
       disabled={disabled}
       onClick={() => {
@@ -228,41 +249,60 @@ function ActionBtn({
         }
         onClick();
       }}
-      className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-end gap-0.5 outline-none ${disabled ? "pointer-events-none opacity-60" : ""}`}
+      className={`dock-btn-item outline-none ${disabled ? "pointer-events-none opacity-55" : ""}`}
     >
       <span
-        className={`game-btn game-btn-${tone} relative flex items-center justify-center ${sizeClass}`}
-        style={locked ? { filter: "saturate(0.3) brightness(0.72)" } : undefined}
+        data-dock-tile="true"
+        data-deadend-pulse={shouldPulse ? "true" : undefined}
+        className={`game-btn game-btn-${tone} dock-btn-tile ${shouldPulse ? "deadend-btn-pulse" : ""}`}
+        style={
+          locked
+            ? { filter: "saturate(0.3) brightness(0.72)" }
+            : activeBadge
+              ? { boxShadow: "0 0 0 2px #fde047, 0 0 14px rgba(253,224,71,0.75)" }
+              : undefined
+        }
       >
         {children}
         {locked ? (
-          <span className="ad-badge absolute -top-1.5 -right-2 flex items-center rounded-full px-1.5 py-0.5">
-            <svg width="9" height="9" viewBox="0 0 24 24" fill="none">
+          <span data-dock-badge="locked" className="ad-badge dock-btn-badge rounded-full px-1.5">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none">
               <rect x="5" y="10.5" width="14" height="10" rx="2.5" stroke="currentColor" strokeWidth="3" />
               <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
             </svg>
           </span>
+        ) : activeBadge ? (
+          <span
+            data-dock-badge="combo"
+            className="dock-btn-badge rounded-full border-2 border-[#1c0925] px-1.5 text-[9px] leading-none font-black tracking-tight whitespace-nowrap text-[#05331d] shadow tabular-nums"
+            style={{
+              background: "linear-gradient(180deg, #fff5a8 0%, #52eb9c 100%)",
+              boxShadow: "0 0 10px rgba(72,240,164,0.85), 0 2px 4px rgba(20,8,34,0.5)",
+            }}
+          >
+            {activeBadge}
+          </span>
         ) : hasCount && count > 0 ? (
-          <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-[#1c0925] bg-sun px-1 text-[9.5px] font-black text-[#241030] shadow tabular-nums">
+          <span
+            data-dock-badge="count"
+            className="dock-btn-badge rounded-full border-2 border-[#1c0925] bg-sun px-1 text-[9.5px] leading-none font-black text-[#241030] shadow tabular-nums"
+          >
             {count}
           </span>
         ) : ad ? (
-          <span className="ad-badge absolute -top-1.5 -right-2 flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[7px] font-black tracking-wide uppercase">
-            <PlayAdIcon className="h-2.5 w-2.5" />
-            Ad
-          </span>
-        ) : hasCount ? (
-          <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-[#1c0925] bg-[#3a1550] px-1 text-[9.5px] font-black text-fog/80 tabular-nums">
-            0
+          <span
+            data-dock-badge="ad"
+            className="ad-badge dock-btn-badge gap-0.5 rounded-full px-1.5 text-[8.5px] leading-none font-black tracking-tight whitespace-nowrap uppercase tabular-nums"
+          >
+            <PlayAdIcon className="h-2.5 w-2.5 shrink-0" />
+            <span>{adLabel}</span>
           </span>
         ) : null}
       </span>
       <span
-        className={`font-display flex items-center gap-0.5 tracking-wide uppercase ${emphasized ? "text-[9.5px]" : "text-[8.5px]"} ${
-          disabled ? "text-fog/30" : emphasized ? "text-foam" : "text-foam/75"
-        }`}
+        data-dock-label="true"
+        className={`font-display dock-btn-label ${disabled ? "text-fog/30" : "text-foam/90"}`}
       >
-        {showVideoTag && !locked && <PlayAdIcon className="h-2.5 w-2.5 text-sun" />}
         {label}
       </span>
     </button>
@@ -272,11 +312,15 @@ function ActionBtn({
 function HudBtn({
   label,
   disabled = false,
+  pressed,
+  dataAttr,
   onClick,
   children,
 }: {
   label: string;
   disabled?: boolean;
+  pressed?: boolean;
+  dataAttr?: Record<string, string>;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -289,7 +333,9 @@ function HudBtn({
       }}
       disabled={disabled}
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
+      {...dataAttr}
       className={`hud-btn flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl ${
         disabled ? "cursor-not-allowed opacity-55" : ""
       }`}
@@ -348,11 +394,20 @@ function BootFlask() {
 export default function App() {
   /* ---------- persistent state ---------- */
   const [progress, setProgress] = useState<ProgressSave>(() => loadProgress());
-  const [muted, setMuted] = useState(() => !loadSettings().sound);
-  const [music, setMusic] = useState(() => loadSettings().music);
+  const [muted, setMuted] = useState(() => {
+    const persisted = audioManager.readPersistedMute();
+    return persisted !== null ? persisted : false;
+  });
+  const [sfxOn, setSfxOn] = useState(() => {
+    const persisted = audioManager.readPersistedSfx();
+    return persisted !== null ? persisted : loadSettings().sound;
+  });
+  const [music, setMusic] = useState(() => {
+    const persisted = audioManager.readPersistedMusic();
+    return persisted !== null ? persisted : loadSettings().music;
+  });
   const [haptics, setHaptics] = useState(() => loadSettings().haptics);
   const [tutDone, setTutDone] = useState(() => loadSettings().tutDone);
-  const [quickPour, setQuickPour] = useState(() => loadSettings().quickPour);
   const [colorBlind, setColorBlind] = useState(() => loadSettings().colorBlind);
   const [reducedMotion, setReducedMotion] = useState(() => loadSettings().reducedMotion);
   const [dailySave, setDailySave] = useState(() => loadDaily());
@@ -362,13 +417,13 @@ export default function App() {
   const [powerups, setPowerups] = useState<PowerupsSave>(() => loadPowerups());
 
   /* ---------- bridge / host state ---------- */
-  const [bridgeActive, setBridgeActive] = useState(() => isBridgeActive());
   const [hostMuted, setHostMuted] = useState(() => !isPlatformAudioEnabled());
   const [hostPaused, setHostPaused] = useState(() => isGameHidden());
   const [adPaused, setAdPaused] = useState(false);
   const [isAdShowing, setIsAdShowing] = useState(false);
   const [rewardedSupported, setRewardedSupported] = useState(() => isRewardedAvailable());
   const [rewardedDisabledByHost, setRewardedDisabledByHost] = useState(() => isRewardedDisabledByHost());
+  const [rewardedLocalPreview, setRewardedLocalPreview] = useState(() => isRewardedLocalPreview());
 
   /* ---------- ui state ---------- */
   const [boot, setBoot] = useState(true);
@@ -382,12 +437,12 @@ export default function App() {
   const [deal, setDeal] = useState<Deal>([]);
   const [history, setHistory] = useState<Deal[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  const [dragTarget, setDragTarget] = useState<number | null>(null);
   const [moves, setMoves] = useState(0);
   const [busy, setBusy] = useState(false);
   const [pour, setPour] = useState<PourState | null>(null);
   const [pourFraction, setPourFraction] = useState(0);
   const [hint, setHint] = useState<Hint | null>(null);
+  const [hintCombo, setHintCombo] = useState<HintComboState>(HINT_COMBO_IDLE);
   const [winOpen, setWinOpen] = useState(false);
   const [campaignComplete, setCampaignComplete] = useState(false);
   const [winStats, setWinStats] = useState<{
@@ -398,7 +453,8 @@ export default function App() {
     streak: number;
     milestoneLabel?: string;
     bonusRewardText?: string;
-  }>({ moves: 0, best: 0, isNewBest: false, stars: 1, streak: 0 });
+    nextUnlock?: NextUnlockProgress | null;
+  }>({ moves: 0, best: 0, isNewBest: false, stars: 1, streak: 0, nextUnlock: null });
   const [pauseOpen, setPauseOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -408,21 +464,26 @@ export default function App() {
   const [hintLoading, setHintLoading] = useState(false);
   const [confirmKind, setConfirmKind] = useState<RewardKind | null>(null);
   const [toast, setToast] = useState<{ key: number; text: string } | null>(null);
+  const [flowCallout, setFlowCallout] = useState<(FlowCallout & { key: number }) | null>(null);
   const [banner, setBanner] = useState<{ key: number; text: string } | null>(null);
   const [bossBanner, setBossBanner] = useState<{ key: number; info: MilestoneInfo; level: number } | null>(null);
   const [chapterCard, setChapterCard] = useState<{ key: number; index: number; name: string; tier: string } | null>(null);
   const [extraUsed, setExtraUsed] = useState(0);
+  const [undosRemaining, setUndosRemaining] = useState(FREE_UNDOS_PER_LEVEL);
+  const [skipAdProgress, setSkipAdProgress] = useState<0 | 1>(0);
   const [tutStep, setTutStep] = useState<0 | 1 | null>(null);
   const [flashes, setFlashes] = useState<Record<number, number>>({});
   const [shakes, setShakes] = useState<Record<number, number>>({});
   const [gulps, setGulps] = useState<Record<number, number>>({});
   const [completeSignals, setCompleteSignals] = useState<Record<number, number>>({});
-  const [sinkSwirls, setSinkSwirls] = useState<Record<number, number>>({});
   const [winFlash, setWinFlash] = useState(0);
   const [showKeyHints, setShowKeyHints] = useState(false);
-  const [vw, setVw] = useState(() => window.visualViewport?.width ?? window.innerWidth);
-  const [vh, setVh] = useState(() => window.visualViewport?.height ?? window.innerHeight);
+  const [vw, setVw] = useState(() => window.innerWidth);
+  const [vh, setVh] = useState(() => window.innerHeight);
   const [playfieldBounds, setPlayfieldBounds] = useState<PlayfieldBounds | null>(null);
+
+  const stageScale = useMemo(() => computeStageScale(vw, vh), [vw, vh]);
+  const scaleRef = useRef(stageScale);
 
   const hydratedRef = useRef(false);
   const pausedRef = useRef(false);
@@ -436,7 +497,11 @@ export default function App() {
   const pourPauseOffsetRef = useRef<number>(0);
   const pourPausedAtRef = useRef<number | null>(null);
   const queuedTapRef = useRef<number | null>(null);
-  const dragRef = useRef<{ from: number; startX: number; startY: number; active: boolean } | null>(null);
+  const flowChainRef = useRef<FlowChainState>(FLOW_CHAIN_IDLE);
+
+  useEffect(() => {
+    scaleRef.current = stageScale;
+  }, [stageScale]);
 
   useEffect(() => {
     const paused = hostPaused || adPaused;
@@ -445,13 +510,17 @@ export default function App() {
       if (pauseStartedAtRef.current === null) {
         pauseStartedAtRef.current = Date.now();
       }
-      stopPourStream();
+      audioManager.stopPour(false);
     } else if (pauseStartedAtRef.current !== null) {
       levelStartMsRef.current += Date.now() - pauseStartedAtRef.current;
       pauseStartedAtRef.current = null;
       wakeCanvasRef.current();
     }
   }, [hostPaused, adPaused]);
+
+  useEffect(() => {
+    audioManager.setAdPaused(adPaused || isAdShowing);
+  }, [adPaused, isAdShowing]);
 
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -477,16 +546,35 @@ export default function App() {
   const dailyClearedRef = useRef(false);
   const hapticsRef = useRef(haptics);
   const dealRef = useRef<Deal>([]);
+  const historyRef = useRef<Deal[]>([]);
+  const undosRemainingRef = useRef<number>(FREE_UNDOS_PER_LEVEL);
+  const skipAdProgressRef = useRef<0 | 1>(0);
+  const extraUsedRef = useRef<number>(0);
   const pourRef = useRef<PourState | null>(null);
   const hintRef = useRef<Hint | null>(null);
-  const hintChainRef = useRef(false);
+  const hintComboRef = useRef<HintComboState>(HINT_COMBO_IDLE);
   const handleBottleRef = useRef<(i: number, e?: ReactPointerEvent<HTMLDivElement>) => void>(() => {});
-  const startPourRef = useRef<(from: number, to: number) => void>(() => {});
   const wakeCanvasRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     dealRef.current = deal;
   }, [deal]);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
+
+  useEffect(() => {
+    undosRemainingRef.current = undosRemaining;
+  }, [undosRemaining]);
+
+  useEffect(() => {
+    skipAdProgressRef.current = skipAdProgress;
+  }, [skipAdProgress]);
+
+  useEffect(() => {
+    extraUsedRef.current = extraUsed;
+  }, [extraUsed]);
 
   useEffect(() => {
     pourRef.current = pour;
@@ -529,13 +617,14 @@ export default function App() {
     let cancelled = false;
     let bootTimer: number | null = null;
 
-    const uninstallAudioUnlock = installAudioUnlockListeners();
+    const uninstallAudioUnlock = audioManager.installUnlockListeners();
+    const unsubMute = audioManager.onMuteChange((m) => setMuted(m));
 
     const applyVisibility = (hidden: boolean) => {
       setHostPaused(hidden);
-      setVisibilityAudioPaused(hidden);
+      audioManager.setVisibilityPaused(hidden);
       if (hidden) {
-        stopPourStream();
+        audioManager.stopPour();
         flushAll();
       } else {
         wakeCanvasRef.current();
@@ -544,7 +633,7 @@ export default function App() {
 
     const applyPlatformAudio = (enabled: boolean) => {
       setHostMuted(!enabled);
-      setPlatformAudioEnabled(enabled);
+      audioManager.setPlatformAudioEnabled(enabled);
     };
 
     const unsubVis = onBridgeVisibilityChange(applyVisibility);
@@ -560,12 +649,11 @@ export default function App() {
     window.addEventListener("pagehide", onPageHide);
 
     const onResize = () => {
-      const nextW = window.visualViewport?.width ?? window.innerWidth;
-      const nextH = window.visualViewport?.height ?? window.innerHeight;
-      setVw(Math.round(nextW));
-      setVh(Math.round(nextH));
+      setVw(Math.round(window.innerWidth));
+      setVh(Math.round(window.innerHeight));
     };
     window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
     window.visualViewport?.addEventListener("resize", onResize);
 
     const q = new URLSearchParams(window.location.search);
@@ -575,21 +663,29 @@ export default function App() {
       await initPlaygamaBridge();
       if (cancelled) return;
 
+      audioManager.bindPlaygamaBridgeAudioEvents();
       applyPlatformAudio(isPlatformAudioEnabled());
       applyVisibility(isGameHidden() || document.visibilityState === "hidden");
-      setBridgeActive(isBridgeActive());
       setRewardedSupported(isRewardedAvailable());
       setRewardedDisabledByHost(isRewardedDisabledByHost());
+      setRewardedLocalPreview(isRewardedLocalPreview());
 
       const bundle = await hydrateSaves();
       if (cancelled) return;
 
+      const persistedMute = audioManager.readPersistedMute();
+      const persistedSfx = audioManager.readPersistedSfx();
+      const persistedMusic = audioManager.readPersistedMusic();
+      const initialMuted = persistedMute !== null ? persistedMute : false;
+      const initialSfx = persistedSfx !== null ? persistedSfx : bundle.settings.sound;
+      const initialMusic = persistedMusic !== null ? persistedMusic : bundle.settings.music;
+
       setProgress(bundle.progress);
-      setMuted(!bundle.settings.sound);
-      setMusic(bundle.settings.music);
+      setMuted(initialMuted);
+      setSfxOn(initialSfx);
+      setMusic(initialMusic);
       setHaptics(bundle.settings.haptics);
       setTutDone(bundle.settings.tutDone);
-      setQuickPour(bundle.settings.quickPour);
       setColorBlind(bundle.settings.colorBlind);
       setReducedMotion(bundle.settings.reducedMotion);
       setDailySave(bundle.daily);
@@ -597,8 +693,9 @@ export default function App() {
       setCosmetics(bundle.cosmetics);
       setStats(bundle.stats);
       setPowerups(bundle.powerups);
-      setAudioMuted(!bundle.settings.sound);
-      setAmbienceEnabled(bundle.settings.music);
+      audioManager.setMuted(initialMuted, false);
+      audioManager.setSfxEnabled(initialSfx, false);
+      audioManager.setBgmEnabled(initialMusic, false);
       hydratedRef.current = true;
 
       track("session_started", {});
@@ -607,6 +704,7 @@ export default function App() {
         if (cancelled) return;
         setBoot(false);
         sendGameReady();
+        audioManager.bindPlaygamaBridgeAudioEvents();
       };
 
       if (autoStart) {
@@ -620,11 +718,13 @@ export default function App() {
       cancelled = true;
       if (bootTimer !== null) window.clearTimeout(bootTimer);
       uninstallAudioUnlock();
+      unsubMute();
       unsubVis();
       unsubAudio();
       document.removeEventListener("visibilitychange", onDocVis);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
       window.visualViewport?.removeEventListener("resize", onResize);
     };
   }, []);
@@ -660,23 +760,24 @@ export default function App() {
 
   useEffect(() => {
     hapticsRef.current = haptics;
-    setAudioMuted(muted);
-    setAmbienceEnabled(music);
+    audioManager.setMuted(muted, hydratedRef.current);
+    audioManager.setSfxEnabled(sfxOn, hydratedRef.current);
+    audioManager.setBgmEnabled(music, hydratedRef.current);
     if (!hydratedRef.current) return;
     saveSettings({
       v: 3,
-      sound: !muted,
+      sound: sfxOn,
       music,
       haptics,
       adPersonalization: true,
       tutDone,
-      quickPour,
+      quickPour: false,
       colorBlind,
       reducedMotion,
     });
-  }, [muted, music, haptics, tutDone, quickPour, colorBlind, reducedMotion]);
+  }, [muted, sfxOn, music, haptics, tutDone, colorBlind, reducedMotion]);
 
-  /* ---------- ResizeObserver on center playfield container ---------- */
+  /* ---------- ResizeObserver on unscaled 430x844 playfield container ---------- */
 
   useEffect(() => {
     if (mode !== "play") {
@@ -686,21 +787,15 @@ export default function App() {
     const el = playfieldRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
 
-    const measure = (w: number, h: number) => {
-      const rw = Math.round(w);
-      const rh = Math.round(h);
+    const measure = () => {
+      const rw = Math.round(el.clientWidth);
+      const rh = Math.round(el.clientHeight);
+      if (rw <= 0 || rh <= 0) return;
       setPlayfieldBounds((prev) => (prev && prev.width === rw && prev.height === rh ? prev : { width: rw, height: rh }));
     };
 
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) measure(rect.width, rect.height);
-
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) measure(width, height);
-      }
-    });
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [mode]);
@@ -820,7 +915,6 @@ export default function App() {
   const bumpShake = useCallback((i: number) => setShakes((s) => ({ ...s, [i]: (s[i] ?? 0) + 1 })), []);
   const bumpGulp = useCallback((i: number) => setGulps((s) => ({ ...s, [i]: (s[i] ?? 0) + 1 })), []);
   const bumpComplete = useCallback((i: number) => setCompleteSignals((s) => ({ ...s, [i]: (s[i] ?? 0) + 1 })), []);
-  const bumpSinkSwirl = useCallback((i: number) => setSinkSwirls((s) => ({ ...s, [i]: (s[i] ?? 0) + 1 })), []);
 
   const ripple = useCallback(
     (x: number, y: number) => {
@@ -885,7 +979,7 @@ export default function App() {
     (info: MilestoneInfo, lvl: number) => {
       const key = Date.now() + Math.random();
       setBossBanner({ key, info, level: lvl });
-      sfx.bossIntro(info.tier === "god");
+      audioManager.playBossIntro(info.tier === "god");
       scheduleUiTimer(() => setBossBanner((b) => (b && b.key === key ? null : b)), 3200);
     },
     [scheduleUiTimer],
@@ -901,13 +995,10 @@ export default function App() {
     let raf = 0;
     let running = false;
 
-    const getStageSize = () => {
-      const st = stageRef.current;
-      return {
-        w: Math.max(1, Math.round(st?.clientWidth || window.visualViewport?.width || window.innerWidth)),
-        h: Math.max(1, Math.round(st?.clientHeight || window.visualViewport?.height || window.innerHeight)),
-      };
-    };
+    const getStageSize = () => ({
+      w: LOGICAL_STAGE_WIDTH,
+      h: LOGICAL_STAGE_HEIGHT,
+    });
 
     const initSize = getStageSize();
     const motes = Array.from({ length: 12 }, (_, i) => ({
@@ -1143,57 +1234,6 @@ export default function App() {
         g.globalAlpha = 1;
       }
 
-      // hint arrow
-      const h = hintRef.current;
-      if (h) {
-        const fromEl = bottleEls.current[h.from];
-        const toEl = bottleEls.current[h.to];
-        if (fromEl && toEl) {
-          const stRect = stageRef.current?.getBoundingClientRect();
-          const ox = stRect?.left ?? 0;
-          const oy = stRect?.top ?? 0;
-          const fr = fromEl.getBoundingClientRect();
-          const tr = toEl.getBoundingClientRect();
-          const sx = fr.left - ox + fr.width / 2;
-          const sy = fr.top - oy + 4;
-          const tx = tr.left - ox + tr.width / 2;
-          const ty = tr.top - oy + 4;
-          const cx = (sx + tx) / 2;
-          const cy = Math.min(sy, ty) - 60;
-          const pulse = 0.78 + 0.22 * Math.sin(now * 0.006);
-
-          g.strokeStyle = "#ffd23f";
-          g.globalAlpha = 0.92 * pulse;
-          g.lineWidth = 3.4;
-          g.lineCap = "round";
-          g.setLineDash([10, 9]);
-          g.lineDashOffset = -(now * 0.045) % 19;
-          g.beginPath();
-          g.moveTo(sx, sy);
-          g.quadraticCurveTo(cx, cy, tx, ty);
-          g.stroke();
-          g.setLineDash([]);
-
-          const at = 0.96;
-          const px = (tt: number) => (1 - tt) * (1 - tt) * sx + 2 * (1 - tt) * tt * cx + tt * tt * tx;
-          const py = (tt: number) => (1 - tt) * (1 - tt) * sy + 2 * (1 - tt) * tt * cy + tt * tt * ty;
-          const ang = Math.atan2(py(at) - py(at - 0.06), px(at) - px(at - 0.06));
-          g.fillStyle = "#ffd23f";
-          g.globalAlpha = pulse;
-          g.save();
-          g.translate(px(at), py(at));
-          g.rotate(ang);
-          g.beginPath();
-          g.moveTo(4, 0);
-          g.lineTo(-9, -8);
-          g.lineTo(-9, 8);
-          g.closePath();
-          g.fill();
-          g.restore();
-          g.globalAlpha = 1;
-        }
-      }
-
       // particles
       const alive: Particle[] = [];
       for (const p of particlesRef.current) {
@@ -1284,7 +1324,7 @@ export default function App() {
   const clearTimers = useCallback(() => {
     pourTimers.current.forEach((t) => window.clearTimeout(t));
     pourTimers.current = [];
-    stopPourStream();
+    audioManager.stopPour();
   }, []);
 
   useEffect(
@@ -1295,7 +1335,7 @@ export default function App() {
       cancelWarm();
       flushAll();
       flushLevelCache();
-      disposeAudio();
+      audioManager.dispose();
     },
     [clearTimers],
   );
@@ -1305,10 +1345,11 @@ export default function App() {
   const resetBoard = useCallback(() => {
     clearTimers();
     blobsRef.current = [];
-    hintChainRef.current = false;
+    hintComboRef.current = HINT_COMBO_IDLE;
+    setHintCombo(HINT_COMBO_IDLE);
+    flowChainRef.current = FLOW_CHAIN_IDLE;
+    setFlowCallout(null);
     queuedTapRef.current = null;
-    dragRef.current = null;
-    setDragTarget(null);
     setPour(null);
     setPourFraction(0);
     setSelected(null);
@@ -1318,9 +1359,15 @@ export default function App() {
     busyRef.current = false;
     setBusy(false);
     setHistory([]);
+    historyRef.current = [];
     setMoves(0);
     movesRef.current = 0;
     setExtraUsed(0);
+    extraUsedRef.current = 0;
+    setUndosRemaining(FREE_UNDOS_PER_LEVEL);
+    undosRemainingRef.current = FREE_UNDOS_PER_LEVEL;
+    setSkipAdProgress(0);
+    skipAdProgressRef.current = 0;
     levelStartMsRef.current = Date.now();
   }, [clearTimers]);
 
@@ -1354,11 +1401,20 @@ export default function App() {
         setPlayMode("career");
         setMode("play");
         if (resume && resume.level === id) {
+          const restoredHist = resume.history.map(deserializeDeal);
+          const restoredUndos =
+            typeof resume.undosRemaining === "number" && Number.isFinite(resume.undosRemaining)
+              ? clamp(Math.round(resume.undosRemaining), 0, 9)
+              : FREE_UNDOS_PER_LEVEL;
           setDeal(deserializeDeal(resume.deal));
-          setHistory(resume.history.map(deserializeDeal));
+          setHistory(restoredHist);
+          historyRef.current = restoredHist;
           setMoves(resume.moves);
           movesRef.current = resume.moves;
           setExtraUsed(resume.extraUsed);
+          extraUsedRef.current = resume.extraUsed;
+          setUndosRemaining(restoredUndos);
+          undosRemainingRef.current = restoredUndos;
           track("level_started", { level: id, resumed: true });
         } else {
           setDeal(freshDeal(def));
@@ -1382,7 +1438,7 @@ export default function App() {
         if (!tutDone) setTutStep(id === 1 ? 0 : null);
         else if (id === 2)
           scheduleUiTimer(() => {
-            if (epochRef.current === ep) showBanner("Tip · Undo is always free");
+            if (epochRef.current === ep) showBanner("Tip · 5 free Undos per level — Restart is always free");
           }, 2100);
         else if (id === 3)
           scheduleUiTimer(() => {
@@ -1451,7 +1507,7 @@ export default function App() {
   );
 
   const persistMid = useCallback(
-    (d: Deal, mv: number, hist: Deal[], extra: number) => {
+    (d: Deal, mv: number, hist: Deal[], extra: number, undos = undosRemainingRef.current) => {
       if (playMode !== "career" || mode !== "play" || winOpen || campaignComplete) return;
       saveMid(
         {
@@ -1461,6 +1517,7 @@ export default function App() {
           moves: mv,
           history: hist.slice(-40).map(serializeDeal),
           extraUsed: extra,
+          undosRemaining: undos,
           ts: Date.now(),
         },
         true,
@@ -1470,8 +1527,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (deal.length > 0) persistMid(deal, moves, history, extraUsed);
-  }, [deal, moves, history, extraUsed, persistMid]);
+    if (deal.length > 0) persistMid(deal, moves, history, extraUsed, undosRemaining);
+  }, [deal, moves, history, extraUsed, undosRemaining, persistMid]);
 
   /* ---------- pour choreography + bottle completion + tap-ahead buffering ---------- */
 
@@ -1482,7 +1539,7 @@ export default function App() {
       setPourFraction(0);
       busyRef.current = false;
       setBusy(false);
-      stopPourStream();
+      audioManager.stopPour(true);
 
       if (tutStep === 1) {
         setTutStep(null);
@@ -1495,18 +1552,34 @@ export default function App() {
       if (justCompletedBottle) {
         const completedCountNow = next.filter(isBottleFullSorted).length;
         bumpComplete(toIdx);
-        sfx.bottleComplete(Math.max(0, completedCountNow - 1));
+        audioManager.playBottleComplete(Math.max(0, completedCountNow - 1));
         buzz([16, 30, 20]);
         const el = bottleEls.current[toIdx];
         if (el) {
+          const stRect = stageRef.current?.getBoundingClientRect();
+          const s = scaleRef.current || 1;
           const rct = el.getBoundingClientRect();
-          confetti(rct.left + rct.width / 2, rct.top + rct.height * 0.12, false);
+          confetti(
+            (rct.left - (stRect?.left ?? 0) + rct.width / 2) / s,
+            (rct.top - (stRect?.top ?? 0) + rct.height * 0.12) / s,
+            false,
+          );
         }
         setStats((prev) => {
           const updated: StatsSave = { ...prev, bottlesCompleted: prev.bottlesCompleted + 1 };
           saveStats(updated);
           return updated;
         });
+        const nextChain = advanceFlowChain(flowChainRef.current, movesRef.current);
+        flowChainRef.current = nextChain;
+        const callout = flowCalloutForChain(nextChain.count);
+        if (callout) {
+          const calloutKey = Date.now() + nextChain.count;
+          setFlowCallout({ ...callout, key: calloutKey });
+          scheduleUiTimer(() => {
+            setFlowCallout((cur) => (cur?.key === calloutKey ? null : cur));
+          }, 1280);
+        }
       }
 
       if (!isSolved(next)) {
@@ -1519,27 +1592,39 @@ export default function App() {
           }, 0);
         }
 
-        if (hintChainRef.current) {
-          hintChainRef.current = false;
-          const epHint = epochRef.current;
-          void computeHint(next).then((h) => {
-            if (h && epochRef.current === epHint && dealRef.current === next) {
-              setHint(h);
-              sfx.bubble();
-            }
-          });
+        if (hintComboRef.current.remaining > 0) {
+          const nextCombo = advanceHintCombo(hintComboRef.current, false);
+          hintComboRef.current = nextCombo;
+          setHintCombo(nextCombo);
+          if (nextCombo.remaining > 0) {
+            const epHint = epochRef.current;
+            void computeHint(next).then((h) => {
+              if (epochRef.current !== epHint || dealRef.current !== next || hintComboRef.current.remaining <= 0) {
+                return;
+              }
+              if (h) {
+                setHint(h);
+                audioManager.playBubble();
+              } else {
+                hintComboRef.current = HINT_COMBO_IDLE;
+                setHintCombo(HINT_COMBO_IDLE);
+                showToast("No winning path left — tap Undo or Restart");
+                audioManager.playError();
+              }
+            });
+          }
         }
         return;
       }
 
+      hintComboRef.current = HINT_COMBO_IDLE;
+      setHintCombo(HINT_COMBO_IDLE);
       queuedTapRef.current = null;
       const clearMs = Math.max(500, Date.now() - levelStartMsRef.current);
-      const hasSinks = next.some((b) => b.sink);
       setStats((prev) => {
         const updated: StatsSave = {
           ...prev,
           fastestClearMs: prev.fastestClearMs === null ? clearMs : Math.min(prev.fastestClearMs, clearMs),
-          sinkLevelsCleared: prev.sinkLevelsCleared + (hasSinks ? 1 : 0),
         };
         saveStats(updated);
         return updated;
@@ -1555,6 +1640,9 @@ export default function App() {
       let isNewBest = false;
       let bonusRewardText: string | undefined;
       let milestoneLabel: string | undefined;
+
+      const prevTotalStars = totalStarsEarned(progress);
+      let nextUnlock: NextUnlockProgress | null = null;
 
       if (playMode === "daily") {
         if (!dailyClearedRef.current) {
@@ -1589,7 +1677,7 @@ export default function App() {
             } else {
               streak = 1;
             }
-            if (streak > 0 && streak % 7 === 0 && dailySave.date !== today && nextFreezes < 3) {
+            if (streak > 0 && streak % STREAK_FREEZE_INTERVAL_DAYS === 0 && dailySave.date !== today && nextFreezes < MAX_STREAK_FREEZES) {
               nextFreezes += 1;
               showToast("7-day streak bonus: +1 Streak Freeze!");
             }
@@ -1611,21 +1699,24 @@ export default function App() {
           setDailySave(nextSave);
           saveDaily(nextSave);
           if (!prevEntry) {
+            let rewardText = "+1 Hint";
             setPowerups((p) => {
-              const nextP: PowerupsSave = {
-                hints: Math.min(9, p.hints + 2),
-                bottles: p.bottles,
-                skips: Math.min(5, p.skips + 1),
-              };
-              savePowerups(nextP);
-              return nextP;
+              const res = applyDailyFirstClearReward(p);
+              rewardText = res.rewardText;
+              savePowerups(res.next);
+              return res.next;
             });
             milestoneLabel = "Daily Clear";
-            bonusRewardText = "+2 Hints · +1 Skip";
-            showToast("Daily reward: +2 Hints & +1 Skip!");
+            bonusRewardText = rewardText;
+            showToast("Daily reward: +1 Hint!");
           }
           track("daily_completed", { streak, stars });
         }
+        nextUnlock = computeNextUnlockProgress({
+          prevStars: prevTotalStars,
+          totalStars: prevTotalStars,
+          level: Math.min(progress.unlocked, TOTAL_LEVELS),
+        });
       } else {
         const key = String(level);
         const prev = progress.best[key];
@@ -1644,45 +1735,36 @@ export default function App() {
         setProgress(np);
         saveProgress(np);
         clearMid();
+        nextUnlock = computeNextUnlockProgress({
+          prevStars: prevTotalStars,
+          totalStars: totalStarsEarned(np),
+          level,
+        });
 
-        // Reward hints, bottles & skips for clearing new career & Boss milestone levels
+        // Rare free drop ONLY on Boss levels (every 10th level): +1 Hint only
         if (prev === undefined) {
-          const milestone = milestoneForLevel(level);
-          if (milestone) {
-            const r = milestone.reward;
+          const bossReward = careerClearRewardForLevel(level);
+          if (bossReward) {
             setPowerups((p) => {
               const nextP: PowerupsSave = {
-                hints: Math.min(9, p.hints + r.hints),
-                bottles: Math.min(5, p.bottles + r.bottles),
-                skips: Math.min(5, p.skips + r.skips),
+                ...p,
+                hints: Math.min(9, p.hints + bossReward.hints),
               };
               savePowerups(nextP);
               return nextP;
             });
-            milestoneLabel = milestone.label;
-            bonusRewardText = formatMilestoneReward(r);
-            showToast(`${milestone.label} bonus: ${bonusRewardText}!`);
-          } else {
-            const clearedCount = Object.keys(np.best).length;
-            const addHint = stars === 3 || clearedCount % 2 === 0 ? 1 : 0;
-            if (addHint > 0) {
-              setPowerups((p) => {
-                const nextP: PowerupsSave = {
-                  ...p,
-                  hints: Math.min(9, p.hints + addHint),
-                };
-                savePowerups(nextP);
-                return nextP;
-              });
-              bonusRewardText = "+1 Hint";
-              showToast(stars === 3 ? "3★ bonus: +1 Hint earned!" : "+1 Hint earned!");
-            }
+            const milestone = milestoneForLevel(level);
+            milestoneLabel = milestone?.label ?? "Boss Level";
+            bonusRewardText = formatMilestoneReward(bossReward);
+            showToast(`${milestoneLabel} bonus: ${bonusRewardText}!`);
           }
         }
         setMidSave(null);
       }
 
-      setWinStats({ moves: m, best, isNewBest, stars, streak, milestoneLabel, bonusRewardText });
+      setSkipAdProgress(0);
+      skipAdProgressRef.current = 0;
+      setWinStats({ moves: m, best, isNewBest, stars, streak, milestoneLabel, bonusRewardText, nextUnlock });
       setWinFlash((k) => k + 1);
       const isFinalLevel = playMode === "career" && level >= TOTAL_LEVELS;
       const epWin = epochRef.current;
@@ -1693,22 +1775,24 @@ export default function App() {
         } else {
           setWinOpen(true);
         }
-        sfx.win();
+        audioManager.playLevelWin();
         buzz([40, 60, 40, 60, 120]);
         const stRect = stageRef.current?.getBoundingClientRect();
-        const stW = stageRef.current?.clientWidth || window.innerWidth;
-        const stH = stageRef.current?.clientHeight || window.innerHeight;
-        confetti(stW / 2, stH * 0.3, true);
+        const s = scaleRef.current || 1;
+        confetti(LOGICAL_STAGE_WIDTH / 2, LOGICAL_STAGE_HEIGHT * 0.3, true);
         bottleEls.current.forEach((el, i) => {
           if (!el) return;
           const b = next[i];
-          if (!b || b.sink) return;
+          if (!b) return;
           scheduleUiTimer(() => {
             if (epochRef.current !== epWin) return;
             const rct = el.getBoundingClientRect();
             const ox = stRect?.left ?? 0;
             const oy = stRect?.top ?? 0;
-            confetti(rct.left - ox + rct.width / 2, rct.top - oy + rct.height * 0.2);
+            confetti(
+              (rct.left - ox + rct.width / 2) / s,
+              (rct.top - oy + rct.height * 0.2) / s,
+            );
           }, 120 + i * 65);
         });
       }, 310);
@@ -1738,25 +1822,23 @@ export default function App() {
 
       if (hint && hint.from === from && hint.to === to) {
         track("hint_used", { level });
-        hintChainRef.current = true;
-      } else {
-        hintChainRef.current = false;
       }
       setHint(null);
 
       const stRect = stageRef.current?.getBoundingClientRect();
       const ox = stRect?.left ?? 0;
       const oy = stRect?.top ?? 0;
-      const sx0 = fr.left - ox + fr.width / 2;
-      const sy0 = fr.top - oy + fr.height * 0.05;
-      const tx = tr.left - ox + tr.width / 2;
+      const s = scaleRef.current || 1;
+      const sx0 = (fr.left - ox + fr.width / 2) / s;
+      const sy0 = (fr.top - oy + fr.height * 0.05) / s;
+      const tx = (tr.left - ox + tr.width / 2) / s;
       const dir: -1 | 1 = tx >= sx0 ? 1 : -1;
       const dx = Math.abs(tx - sx0) < 8 ? dir * 34 : clamp((tx - sx0) * 0.82, -170, 170);
-      const dy = -Math.min(62, fr.height * 0.28);
+      const dy = -Math.min(62, (fr.height / s) * 0.28);
       const fillBefore = dst.units.length / dst.capacity;
-      const ty = dst.sink
-        ? tr.top - oy + tr.height * 0.5
-        : tr.top - oy + tr.height * clamp(0.9 - 0.56 * fillBefore, 0.16, 0.9);
+      const trTop = (tr.top - oy) / s;
+      const trH = tr.height / s;
+      const ty = trTop + trH * clamp(0.9 - 0.56 * fillBefore, 0.16, 0.9);
 
       const next = cloneDeal(deal);
       const moved = next[from].units.splice(next[from].units.length - n, n);
@@ -1764,7 +1846,9 @@ export default function App() {
 
       const hist = [...history, cloneDeal(deal)].slice(-HISTORY_CAP);
       setHistory(hist);
+      historyRef.current = hist;
       setDeal(next);
+      dealRef.current = next;
       const mv = moves + 1;
       setMoves(mv);
       movesRef.current = mv;
@@ -1773,9 +1857,10 @@ export default function App() {
       setBusy(true);
       pourPauseOffsetRef.current = 0;
       pourPausedAtRef.current = null;
-      sfx.pourStart();
+      const durationMs = 175 + n * 110 + 180;
+      audioManager.playPour(durationMs, clamp(dstBefore / Math.max(1, dst.capacity), 0, 1));
       buzz(10);
-      persistMid(next, mv, hist, extraUsed);
+      persistMid(next, mv, hist, extraUsed, undosRemainingRef.current);
 
       setStats((prev) => {
         const updated: StatsSave = { ...prev, totalPours: prev.totalPours + 1 };
@@ -1784,7 +1869,6 @@ export default function App() {
       });
 
       const ep = epochRef.current;
-      const durationMs = 175 + n * 110 + 180;
       setPour({
         from,
         to,
@@ -1840,14 +1924,7 @@ export default function App() {
               if (epochRef.current !== ep) return;
               const landed = k + 1;
               const fill = (dstBefore + landed) / dst.capacity;
-              if (dst.sink) {
-                if (k === 0) {
-                  sfx.sinkDrain();
-                  bumpSinkSwirl(to);
-                }
-              } else {
-                sfx.glug(clamp(fill, 0, 1), k);
-              }
+              audioManager.playPourGlug(clamp(fill, 0, 1), k);
               buzz(7);
               bumpGulp(to);
               setPour((p) => (p ? { ...p, arrived: p.arrived + 1 } : p));
@@ -1863,12 +1940,8 @@ export default function App() {
         pourTimers.current.push(t);
       }
     },
-    [deal, history, moves, extraUsed, hint, level, finishPour, persistMid, buzz, bumpGulp, bumpSinkSwirl, pushParticles],
+    [deal, history, moves, extraUsed, hint, level, finishPour, persistMid, buzz, bumpGulp, pushParticles],
   );
-
-  useEffect(() => {
-    startPourRef.current = startPour;
-  }, [startPour]);
 
   const anyModalOpen =
     winOpen || campaignComplete || pauseOpen || helpOpen || settingsOpen || studioOpen || statsOpen || dailyCalOpen || !!confirmKind;
@@ -1879,7 +1952,7 @@ export default function App() {
         return;
       }
 
-      // Tap-ahead input buffering when a pour is still finishing!
+      // Tap-ahead input buffering when a pour is still finishing
       if (busy || busyRef.current) {
         queuedTapRef.current = i;
         return;
@@ -1887,209 +1960,89 @@ export default function App() {
 
       if (e && typeof e.clientX === "number" && typeof e.clientY === "number" && (e.clientX !== 0 || e.clientY !== 0)) {
         const stRect = stageRef.current?.getBoundingClientRect();
-        ripple(e.clientX - (stRect?.left ?? 0), e.clientY - (stRect?.top ?? 0));
+        const s = scaleRef.current || 1;
+        ripple((e.clientX - (stRect?.left ?? 0)) / s, (e.clientY - (stRect?.top ?? 0)) / s);
       }
-      const b = deal[i];
-      if (!b) return;
 
-      if (b.sink) {
-        if (selected === null) {
-          sfx.locked();
+      audioManager.init();
+      audioManager.startBGM();
+
+      const outcome = resolveBottleTap(deal, selected, i);
+      switch (outcome.kind) {
+        case "noop":
+          return;
+        case "empty_tap":
+          audioManager.playError();
+          bumpShake(i);
+          return;
+        case "select":
+          setSelected(outcome.nextSelected);
+          if (tutStep === 0) setTutStep(1);
+          audioManager.playTap();
+          buzz(8);
+          return;
+        case "deselect":
+          setSelected(null);
+          audioManager.playDeselect();
+          return;
+        case "pour":
+          startPour(outcome.from, outcome.to);
+          return;
+        case "invalid_switch":
+          setSelected(outcome.nextSelected);
+          bumpShake(i);
+          audioManager.playError();
+          buzz(10);
+          return;
+        case "invalid_deselect":
+          setSelected(null);
+          audioManager.playError();
           bumpFlash(i);
           bumpShake(i);
-          doShake(3.5);
-          buzz(30);
-          return;
-        }
-        const run = topRun(deal[selected]);
-        if (!run) return;
-        if (b.capacity - b.units.length <= 0) {
-          sfx.invalid();
-          bumpFlash(i);
+          doShake(2.8);
           buzz(22);
           return;
-        }
-        startPour(selected, i);
-        return;
       }
-
-      if (selected === null) {
-        if (b.units.length === 0) {
-          sfx.drop();
-          bumpShake(i);
-          return;
-        }
-
-        // Quick-Pour smart single-tap assist!
-        if (quickPour) {
-          const run = topRun(b);
-          if (run) {
-            const matchingTargets: number[] = [];
-            const emptyTargets: number[] = [];
-            for (let j = 0; j < deal.length; j++) {
-              if (j === i) continue;
-              const cand = deal[j];
-              if (cand.sink) continue;
-              if (cand.units.length >= cand.capacity) continue;
-              if (cand.units.length === 0) emptyTargets.push(j);
-              else if (cand.units[cand.units.length - 1] === run.color) matchingTargets.push(j);
-            }
-            if (matchingTargets.length === 1 && emptyTargets.length === 0) {
-              startPour(i, matchingTargets[0]);
-              return;
-            }
-            if (matchingTargets.length === 0 && emptyTargets.length === 1 && !b.units.every((u) => u === run.color)) {
-              startPour(i, emptyTargets[0]);
-              return;
-            }
-          }
-        }
-
-        setSelected(i);
-        if (tutStep === 0) setTutStep(1);
-        sfx.lift();
-        buzz(8);
-        return;
-      }
-
-      if (selected === i) {
-        setSelected(null);
-        sfx.drop();
-        return;
-      }
-
-      const run = topRun(deal[selected]);
-      if (!run) {
-        setSelected(null);
-        return;
-      }
-      const room = b.capacity - b.units.length;
-      const legal = room > 0 && (b.units.length === 0 || b.units[b.units.length - 1] === run.color);
-      if (!legal) {
-        sfx.invalid();
-        bumpFlash(i);
-        bumpShake(i);
-        doShake(2.8);
-        buzz(22);
-        return;
-      }
-      startPour(selected, i);
     },
-    [anyModalOpen, hostPaused, adPaused, isAdShowing, hintLoading, dealing, mode, busy, deal, selected, quickPour, startPour, bumpFlash, bumpShake, doShake, tutStep, buzz, ripple],
+    [anyModalOpen, hostPaused, adPaused, isAdShowing, hintLoading, dealing, mode, busy, deal, selected, startPour, bumpFlash, bumpShake, doShake, tutStep, buzz, ripple],
   );
 
   useEffect(() => {
     handleBottleRef.current = handleBottle;
   }, [handleBottle]);
 
-  /* ---------- drag-to-pour pointer handling ---------- */
-
-  const handleBottlePointerDown = useCallback(
-    (i: number, e: ReactPointerEvent<HTMLDivElement>) => {
-      if (anyModalOpen || hostPaused || adPaused || isAdShowing || hintLoading || dealing !== null || mode !== "play") {
-        return;
-      }
-      if (busy || busyRef.current) {
-        queuedTapRef.current = i;
-        return;
-      }
-      const b = deal[i];
-      if (!b || b.sink || b.units.length === 0 || selected !== null) {
-        handleBottle(i, e);
-        return;
-      }
-      // Record potential drag start — if released without dragging, executes standard tap!
-      dragRef.current = { from: i, startX: e.clientX, startY: e.clientY, active: false };
-    },
-    [anyModalOpen, hostPaused, adPaused, isAdShowing, hintLoading, dealing, mode, busy, deal, selected, handleBottle],
-  );
-
-  useEffect(() => {
-    const findBottleAt = (x: number, y: number): number | null => {
-      const el = document.elementFromPoint(x, y) as HTMLElement | null;
-      const node = el?.closest?.("[data-bottle-index]") as HTMLElement | null;
-      if (!node) return null;
-      const idx = Number(node.dataset.bottleIndex);
-      return Number.isFinite(idx) ? idx : null;
-    };
-
-    const onMove = (e: PointerEvent) => {
-      const dr = dragRef.current;
-      if (!dr) return;
-      const dist = Math.hypot(e.clientX - dr.startX, e.clientY - dr.startY);
-      if (!dr.active && dist > 14) {
-        dr.active = true;
-        setSelected(dr.from);
-        sfx.lift();
-      }
-      if (dr.active) {
-        const hit = findBottleAt(e.clientX, e.clientY);
-        setDragTarget(hit !== null && hit !== dr.from ? hit : null);
-      }
-    };
-
-    const onUp = (e: PointerEvent) => {
-      const dr = dragRef.current;
-      if (!dr) return;
-      dragRef.current = null;
-      setDragTarget(null);
-      if (!dr.active) {
-        handleBottleRef.current(dr.from, e as unknown as ReactPointerEvent<HTMLDivElement>);
-        return;
-      }
-      const hit = findBottleAt(e.clientX, e.clientY);
-      if (hit !== null && hit !== dr.from) {
-        const cur = dealRef.current;
-        const src = cur[dr.from];
-        const dst = cur[hit];
-        const run = src ? topRun(src) : null;
-        if (src && dst && run) {
-          const room = dst.capacity - dst.units.length;
-          const legal = room > 0 && (dst.sink || dst.units.length === 0 || dst.units[dst.units.length - 1] === run.color);
-          if (legal) {
-            startPourRef.current(dr.from, hit);
-            return;
-          }
-          sfx.invalid();
-          bumpFlash(hit);
-          bumpShake(hit);
-          buzz(22);
-        }
-      }
-      setSelected(null);
-    };
-
-    window.addEventListener("pointermove", onMove, { passive: true });
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, [bumpFlash, bumpShake, buzz]);
-
   /* ---------- player actions ---------- */
 
-  const undo = useCallback(() => {
-    if (busy || busyRef.current || winOpen || campaignComplete || isAdShowing || hintLoading || dealing !== null || history.length === 0) {
-      return;
-    }
-    const prev = history[history.length - 1];
-    const hist = history.slice(0, -1);
-    const mv = Math.max(0, movesRef.current - 1);
-    setDeal(cloneDeal(prev));
-    setHistory(hist);
-    setMoves(mv);
-    movesRef.current = mv;
-    setSelected(null);
-    setHint(null);
-    hintChainRef.current = false;
-    queuedTapRef.current = null;
-    sfx.ui();
-    buzz(8);
-    persistMid(cloneDeal(prev), mv, hist, extraUsed);
-  }, [busy, winOpen, campaignComplete, isAdShowing, hintLoading, dealing, history, extraUsed, persistMid, buzz]);
+  const executeUndoStep = useCallback(
+    (nextUndos: number) => {
+      const curHist = historyRef.current;
+      if (curHist.length === 0) return;
+      const prev = curHist[curHist.length - 1];
+      const hist = curHist.slice(0, -1);
+      const mv = Math.max(0, movesRef.current - 1);
+      const cloned = cloneDeal(prev);
+      setDeal(cloned);
+      dealRef.current = cloned;
+      setHistory(hist);
+      historyRef.current = hist;
+      setMoves(mv);
+      movesRef.current = mv;
+      setUndosRemaining(nextUndos);
+      undosRemainingRef.current = nextUndos;
+      setSelected(null);
+      setHint(null);
+      hintComboRef.current = HINT_COMBO_IDLE;
+      setHintCombo(HINT_COMBO_IDLE);
+      flowChainRef.current = FLOW_CHAIN_IDLE;
+      setFlowCallout(null);
+      queuedTapRef.current = null;
+      audioManager.stopPour();
+      audioManager.playUndo();
+      buzz(8);
+      persistMid(cloned, mv, hist, extraUsedRef.current, nextUndos);
+    },
+    [persistMid, buzz],
+  );
 
   const restart = useCallback(() => {
     if (busy || busyRef.current || isAdShowing || hintLoading || dealing !== null) return;
@@ -2098,30 +2051,40 @@ export default function App() {
     clearTimers();
     blobsRef.current = [];
     queuedTapRef.current = null;
-    setDeal(base.map((b) => ({ ...b, units: [...b.units] })));
+    flowChainRef.current = FLOW_CHAIN_IDLE;
+    setFlowCallout(null);
+    const fresh = base.map((b) => ({ ...b, units: [...b.units] }));
+    setDeal(fresh);
+    dealRef.current = fresh;
     setHistory([]);
+    historyRef.current = [];
     setMoves(0);
     movesRef.current = 0;
     setSelected(null);
     setHint(null);
+    hintComboRef.current = HINT_COMBO_IDLE;
+    setHintCombo(HINT_COMBO_IDLE);
     setWinOpen(false);
     setCampaignComplete(false);
     setPour(null);
     setPourFraction(0);
     setExtraUsed(0);
+    extraUsedRef.current = 0;
+    setUndosRemaining(FREE_UNDOS_PER_LEVEL);
+    undosRemainingRef.current = FREE_UNDOS_PER_LEVEL;
     levelStartMsRef.current = Date.now();
-    sfx.ui();
+    audioManager.playTap();
     track("level_replayed", { level: playMode === "daily" ? "daily" : level });
-    persistMid(base.map((b) => ({ ...b, units: [...b.units] })), 0, [], 0);
+    persistMid(fresh, 0, [], 0, FREE_UNDOS_PER_LEVEL);
   }, [busy, isAdShowing, hintLoading, dealing, playMode, level, clearTimers, persistMid]);
 
-  /* ---------- hint / bottle / skip power-ups & rewarded ad flows ---------- */
+  /* ---------- hint / bottle / skip / undo power-ups & rewarded ad flows ---------- */
 
-  const canOfferRewarded = rewardedSupported || !bridgeActive;
+  const canOfferRewarded = !rewardedDisabledByHost;
 
   const grantHint = useCallback(
     (consumeCharge = false) => {
-      const board = deal;
+      const board = dealRef.current;
       const ep = epochRef.current;
       setHintLoading(true);
       void computeHint(board).then((h) => {
@@ -2135,38 +2098,51 @@ export default function App() {
               return nextP;
             });
           }
+          const combo = startHintCombo(h);
+          hintComboRef.current = combo;
+          setHintCombo(combo);
+          setChapterCard(null);
+          setBanner(null);
           setHint(h);
           setSelected(null);
-          sfx.powerup();
+          audioManager.playPowerup();
           buzz([15, 25, 15]);
-          track("hint_granted", { level, optimal: h.optimal });
+          track("hint_granted", { level, optimal: h.optimal, comboMoves: combo.total });
         } else {
-          showToast("This board is stuck — tap Undo or Restart");
-          sfx.invalid();
+          hintComboRef.current = HINT_COMBO_IDLE;
+          setHintCombo(HINT_COMBO_IDLE);
+          showToast("No winning path left — tap Undo or Restart");
+          audioManager.playError();
         }
       });
     },
-    [deal, level, showToast, buzz],
+    [level, showToast, buzz],
   );
 
   const grantExtraBottle = useCallback(() => {
-    if (extraUsed >= MAX_EXTRA_BOTTLES) return;
-    const next = [...cloneDeal(deal), { id: deal.length, capacity: 4, units: [], sink: false }];
-    const hist = [...history, cloneDeal(deal)].slice(-HISTORY_CAP);
-    const nextExtra = extraUsed + 1;
-    setHistory(hist);
+    const curExtra = extraUsedRef.current;
+    if (curExtra >= MAX_EXTRA_BOTTLES) return;
+    const curDeal = dealRef.current;
+    const next = [...cloneDeal(curDeal), { id: curDeal.length, capacity: 4, units: [] }];
+    const nextExtra = curExtra + 1;
     setDeal(next);
+    dealRef.current = next;
     setExtraUsed(nextExtra);
+    extraUsedRef.current = nextExtra;
     setSelected(null);
     setHint(null);
-    sfx.powerup();
+    hintComboRef.current = HINT_COMBO_IDLE;
+    setHintCombo(HINT_COMBO_IDLE);
+    audioManager.playPowerup();
     buzz([18, 30, 18]);
     track("extra_bottle_used", { level, extraUsed: nextExtra });
-    persistMid(next, movesRef.current, hist, nextExtra);
-  }, [deal, history, extraUsed, level, persistMid, buzz]);
+    persistMid(next, movesRef.current, historyRef.current, nextExtra, undosRemainingRef.current);
+  }, [level, persistMid, buzz]);
 
   const grantSkip = useCallback(() => {
     if (playMode !== "career") return;
+    setSkipAdProgress(0);
+    skipAdProgressRef.current = 0;
     const skipped = progress.skipped.includes(level) ? progress.skipped : [...progress.skipped, level];
     const nextLevel = Math.min(TOTAL_LEVELS, level + 1);
     const np: ProgressSave = {
@@ -2179,14 +2155,91 @@ export default function App() {
     clearMid();
     setMidSave(null);
     track("level_skipped", { level });
-    sfx.powerup();
+    audioManager.playPowerup();
     void startCareerLevel(nextLevel, null);
   }, [playMode, progress, level, startCareerLevel]);
+
+  const applyAdReward = useCallback(
+    (kind: RewardKind) => {
+      if (kind === "hint") {
+        grantHint(false);
+      } else if (kind === "bottle") {
+        grantExtraBottle();
+      } else if (kind === "undo") {
+        const res = resolveUndoAfterAdReward(undosRemainingRef.current, historyRef.current.length > 0);
+        audioManager.playPowerup();
+        buzz([15, 25, 15]);
+        if (res.shouldExecuteUndo) {
+          executeUndoStep(res.nextUndos);
+        } else {
+          setUndosRemaining(res.nextUndos);
+          undosRemainingRef.current = res.nextUndos;
+        }
+        showToast("Undo unlocked");
+      } else if (kind === "skip") {
+        const res = advanceSkipAdProgress(skipAdProgressRef.current);
+        setSkipAdProgress(res.nextProgress);
+        skipAdProgressRef.current = res.nextProgress;
+        if (res.shouldSkip) {
+          grantSkip();
+        } else {
+          audioManager.playPowerup();
+          buzz([15, 25, 15]);
+          if (res.toastMessage) showToast(res.toastMessage);
+        }
+      }
+    },
+    [grantHint, grantExtraBottle, executeUndoStep, grantSkip, showToast, buzz],
+  );
+
+  const runRewardedAd = useCallback(
+    (kind: RewardKind) => {
+      if (isAdShowing) return;
+
+      // Live host check: if Playgama Bridge supports rewarded ads, invoke showRewarded() directly
+      if (isRewardedAvailable()) {
+        setIsAdShowing(true);
+        void (async () => {
+          try {
+            const res = await showRewardedAd(kind, {
+              onShowingChange: (showing) => setIsAdShowing(showing),
+              onPauseChange: (paused) => setAdPaused(paused),
+              onReward: () => {
+                applyAdReward(kind);
+              },
+            });
+            if (res === "cancelled") {
+              showToast(kind === "undo" ? "Ad closed early — undo not applied" : "Ad not completed");
+            } else if (res === "unavailable") {
+              showToast("No ad available right now");
+            }
+          } finally {
+            setIsAdShowing(false);
+          }
+        })();
+        return;
+      }
+
+      // Local / mock preview fallback when not explicitly disabled by a real host platform
+      if (!isRewardedDisabledByHost()) {
+        applyAdReward(kind);
+        return;
+      }
+
+      audioManager.playError();
+      buzz(12);
+      if (kind === "hint") showToast("No hints left — earn +1 Hint on Boss & Daily clears");
+      else if (kind === "bottle") showToast("No spare bottles left — rewarded ads unavailable");
+      else if (kind === "undo") showToast("No undos left — tap Restart to try again free");
+      else showToast("No skips left — rewarded ads unavailable");
+    },
+    [isAdShowing, applyAdReward, showToast, buzz],
+  );
 
   const requestReward = useCallback(
     (kind: RewardKind) => {
       if (busy || busyRef.current || winOpen || campaignComplete || isAdShowing || hintLoading || dealing !== null) return;
-      if (kind === "bottle" && extraUsed >= MAX_EXTRA_BOTTLES) {
+      if (kind === "bottle" && extraUsedRef.current >= MAX_EXTRA_BOTTLES) {
         showToast("Extra bottle limit reached for this level");
         return;
       }
@@ -2194,8 +2247,20 @@ export default function App() {
         showToast("Daily puzzles can't be skipped");
         return;
       }
+      if (kind === "undo" && historyRef.current.length === 0) {
+        return;
+      }
 
-      // 1. Spend an earned charge if available
+      if (kind === "hint" && hintRef.current !== null && hintComboRef.current.remaining > 0) {
+        audioManager.playTap();
+        return;
+      }
+
+      // 1. Spend an earned / free charge if available
+      if (kind === "undo" && undosRemainingRef.current > 0) {
+        executeUndoStep(Math.max(0, undosRemainingRef.current - 1));
+        return;
+      }
       if (kind === "hint" && powerups.hints > 0) {
         grantHint(true);
         return;
@@ -2219,15 +2284,16 @@ export default function App() {
         return;
       }
 
-      // 2. Out of charges: opt-in rewarded ad confirmation when supported (or local testing when bridge is absent)
+      // 2. Out of stock: opt-in rewarded ad flow (or local preview when bridge is absent/mock)
       if (canOfferRewarded) {
         setConfirmKind(kind);
       } else {
-        sfx.drop();
+        audioManager.playError();
         buzz(12);
-        if (kind === "hint") showToast("No hints left — earn +1 on 3★ clears or every 2 levels");
-        else if (kind === "bottle") showToast("No spare bottles left — earn +1 every 5 levels");
-        else showToast("No skips left — earn +1 every 5 levels or Daily clear");
+        if (kind === "hint") showToast("No hints left — earn +1 Hint on Boss & Daily clears");
+        else if (kind === "bottle") showToast("No spare bottles left — rewarded ads unavailable");
+        else if (kind === "undo") showToast("No undos left — tap Restart to try again free");
+        else showToast("No skips left — rewarded ads unavailable");
       }
     },
     [
@@ -2237,10 +2303,10 @@ export default function App() {
       isAdShowing,
       hintLoading,
       dealing,
-      extraUsed,
       playMode,
       powerups,
       canOfferRewarded,
+      executeUndoStep,
       grantHint,
       grantExtraBottle,
       grantSkip,
@@ -2249,52 +2315,36 @@ export default function App() {
     ],
   );
 
+  const handleUndo = useCallback(() => {
+    if (
+      busy ||
+      busyRef.current ||
+      winOpen ||
+      campaignComplete ||
+      isAdShowing ||
+      hintLoading ||
+      dealing !== null ||
+      historyRef.current.length === 0
+    ) {
+      return;
+    }
+    if (undosRemainingRef.current > 0) {
+      executeUndoStep(Math.max(0, undosRemainingRef.current - 1));
+      return;
+    }
+    runRewardedAd("undo");
+  }, [busy, winOpen, campaignComplete, isAdShowing, hintLoading, dealing, executeUndoStep, runRewardedAd]);
+
   const watchAd = useCallback(() => {
     if (!confirmKind || isAdShowing) return;
     const kind = confirmKind;
     setConfirmKind(null);
-
-    // Local browser testing fallback ONLY when window.bridge is completely absent
-    if (!bridgeActive) {
-      if (kind === "hint") {
-        grantHint();
-        showToast("Local preview — hint granted");
-      } else if (kind === "bottle") {
-        grantExtraBottle();
-        showToast("Local preview — spare bottle added");
-      } else {
-        grantSkip();
-        showToast("Local preview — level skipped");
-      }
-      return;
-    }
-
-    setIsAdShowing(true);
-    void (async () => {
-      try {
-        const res = await showRewardedAd(kind, {
-          onShowingChange: (showing) => setIsAdShowing(showing),
-          onPauseChange: (paused) => setAdPaused(paused),
-          onReward: () => {
-            if (kind === "hint") grantHint();
-            else if (kind === "bottle") grantExtraBottle();
-            else grantSkip();
-          },
-        });
-        if (res === "cancelled") {
-          showToast("Ad not completed");
-        } else if (res === "unavailable") {
-          showToast("No ad available right now");
-        }
-      } finally {
-        setIsAdShowing(false);
-      }
-    })();
-  }, [confirmKind, isAdShowing, bridgeActive, grantHint, grantExtraBottle, grantSkip, showToast]);
+    runRewardedAd(kind);
+  }, [confirmKind, isAdShowing, runRewardedAd]);
 
   const handleNext = useCallback(() => {
     if (isAdShowing) return;
-    sfx.ui();
+    audioManager.playTap();
     if (playMode === "daily") {
       setWinOpen(false);
       setDailyCalOpen(true);
@@ -2322,13 +2372,17 @@ export default function App() {
     setCampaignComplete(false);
     setPauseOpen(false);
     setHint(null);
+    hintComboRef.current = HINT_COMBO_IDLE;
+    setHintCombo(HINT_COMBO_IDLE);
+    flowChainRef.current = FLOW_CHAIN_IDLE;
+    setFlowCallout(null);
     setSelected(null);
     busyRef.current = false;
     setBusy(false);
     setPour(null);
     setMode("menu");
     setMidSave(loadMid());
-    sfx.ui();
+    audioManager.playTap();
   }, [clearTimers]);
 
   /* ---------- desktop keyboard controls (Escape NEVER calls e.preventDefault()) ---------- */
@@ -2348,7 +2402,7 @@ export default function App() {
         else if (mode === "campaign") setMode("menu");
         else if (selected !== null) {
           setSelected(null);
-          sfx.drop();
+          audioManager.playDeselect();
         }
         return;
       }
@@ -2356,7 +2410,7 @@ export default function App() {
       if (mode !== "play" || anyModalOpen || hostPaused || adPaused) return;
       const k = e.key.toLowerCase();
       if (k === "z" || e.key === "Backspace") {
-        undo();
+        handleUndo();
         return;
       }
       if (k === "r") {
@@ -2415,7 +2469,7 @@ export default function App() {
     campaignComplete,
     selected,
     deal.length,
-    undo,
+    handleUndo,
     restart,
     handleBottle,
   ]);
@@ -2434,34 +2488,26 @@ export default function App() {
   };
 
   const metrics = useMemo(
-    () => computePlayfieldMetrics(vw, vh, Math.max(1, deal.length), playfieldBounds),
-    [vw, vh, deal.length, playfieldBounds],
+    () => computePlayfieldMetrics(Math.max(1, deal.length), playfieldBounds),
+    [deal.length, playfieldBounds],
   );
   const bottleW = `${metrics.bottleWidthPx}px`;
-
-  const selRun = selected !== null && deal[selected] ? topRun(deal[selected]) : null;
-  const isHint = (i: number, b: BottleData): boolean => {
-    if (selRun === null || selected === i || busy || winOpen) return false;
-    const room = b.capacity - b.units.length;
-    if (room <= 0) return false;
-    if (b.sink) return true;
-    return b.units.length === 0 || b.units[b.units.length - 1] === selRun.color;
-  };
 
   const completedCount = Object.keys(progress.best).length;
   const earnedStars = useMemo(() => totalStarsEarned(progress), [progress]);
   const chapter = chapterForLevel(playMode === "career" ? Math.max(1, level) : 1);
 
   const isDeadEnd = useMemo(() => {
-    if (mode !== "play" || busy || winOpen || campaignComplete || deal.length === 0) return false;
-    if (isSolved(deal)) return false;
-    const movesAvailable = legalMoves(
-      deal.map((b) => b.units),
-      deal.map((b) => b.capacity),
-      deal.map((b) => b.sink),
-    );
-    return movesAvailable.length === 0;
-  }, [mode, busy, winOpen, campaignComplete, deal]);
+    if (mode !== "play" || campaignComplete || dealing !== null || hintLoading) return false;
+    return isSoftDeadEnd(deal, busy, winOpen);
+  }, [mode, campaignComplete, dealing, hintLoading, deal, busy, winOpen]);
+
+  const extraBottleDisabled =
+    busy ||
+    winOpen ||
+    isAdShowing ||
+    extraUsed >= MAX_EXTRA_BOTTLES ||
+    (rewardedDisabledByHost && powerups.bottles === 0);
 
   /* chapter theme & biome ambience sync */
   const frontierIdx = chapterForLevel(Math.min(progress.unlocked, TOTAL_LEVELS)).index;
@@ -2479,7 +2525,7 @@ export default function App() {
       sparkles: !!theme.scene.sparkles,
       sparkleColor: theme.scene.sparkleColor ?? "#f0930b",
     };
-    setAmbienceBiome(theme.ambience);
+    audioManager.setBiome(theme.ambience);
   }, [theme]);
 
   const themeVars = {
@@ -2521,30 +2567,91 @@ export default function App() {
     return slice;
   });
 
+  const sceneSeed = mode === "play" && playMode === "career" ? chapter.index : playMode === "daily" ? 999 : frontierIdx;
+  const stageBottomGap = Math.max(0, (vh - LOGICAL_STAGE_HEIGHT * stageScale) / 2);
+  const undoBtnState = computeUndoButtonState({
+    historyLength: history.length,
+    undosRemaining,
+    busy,
+    winOpen,
+    isAdShowing,
+    rewardedDisabledByHost,
+  });
+
+  const isStartMenu = !boot && mode === "menu";
+
   return (
     <div
+      data-app-root="true"
       className={`relative h-full w-full overflow-hidden ${reducedMotion ? "reduced-motion" : ""}`}
       style={themeVars}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Full-bleed scenic background ONLY (sky, clouds, hills, chapter art, vignette) */}
-      <div className="scenic-backdrop stage-bg">
-        <ChapterScene
-          theme={theme}
-          seed={mode === "play" && playMode === "career" ? chapter.index : playMode === "daily" ? 999 : frontierIdx}
-          reducedMotion={reducedMotion}
-        />
-        <div className="vignette pointer-events-none absolute inset-0 z-[5]" />
+      {/* Full-bleed 100vw "Expand" scenic backdrop: matched pastel sky on StartScreen; rich chapter worlds in gameplay & chapters */}
+      <div
+        className={isStartMenu ? "scenic-backdrop" : "scenic-backdrop stage-bg"}
+        style={isStartMenu ? { background: START_SKY_GRADIENT } : undefined}
+      >
+        {!isStartMenu && (
+          <>
+            <ChapterHorizonBackdrop
+              theme={theme}
+              seed={sceneSeed}
+              reducedMotion={reducedMotion}
+              isGameplay={mode === "play"}
+              scale={stageScale}
+              vw={vw}
+              vh={vh}
+            />
+            <div className="vignette pointer-events-none absolute inset-0 z-[5]" />
+          </>
+        )}
+        {mode === "play" && hint !== null && !isDeadEnd && !winOpen && !campaignComplete && !boot && (
+          <div
+            data-hint-scrim="true"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 z-[6] transition-opacity duration-200"
+            style={{
+              bottom: `${stageBottomGap + GAMEPLAY_DOCK_HEIGHT_PX * stageScale}px`,
+              background:
+                "linear-gradient(180deg, rgba(15, 23, 42, 0.24) 0%, rgba(15, 23, 42, 0.45) 16%, rgba(15, 23, 42, 0.46) 86%, rgba(15, 23, 42, 0.34) 100%)",
+            }}
+          />
+        )}
+        {mode === "play" && !boot && (
+          <div
+            data-fullbleed-dock="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[8] w-full"
+            style={{
+              height: `${stageBottomGap + GAMEPLAY_DOCK_HEIGHT_PX * stageScale}px`,
+              background: "var(--bar-bg)",
+              borderTop: `${Math.max(1.5, 2 * stageScale)}px solid var(--bar-line)`,
+            }}
+          />
+        )}
       </div>
 
-      {/* Single authoritative centered 9:16 stage containing 100% of interactive screens, HUD, modals & toasts */}
-      <div ref={stageRef} data-game-stage="true" className="game-stage">
-        <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-[45]" />
+      {/* Centered viewport wrapper holding the unclipped 430x844 scaled interactive stage */}
+      <div className="stage-viewport-wrap">
+        <div
+          ref={stageRef}
+          data-game-stage="true"
+          data-stage-scale={stageScale}
+          className="game-stage"
+          style={{ transform: `scale(${stageScale})` }}
+        >
+          {!isStartMenu && (
+            <ChapterScene
+              theme={theme}
+              seed={sceneSeed}
+              reducedMotion={reducedMotion}
+              isGameplay={mode === "play"}
+            />
+          )}
+          <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-[45]" />
 
       {!boot && mode === "menu" && (
         <StartScreen
-          vw={vw}
-          vh={vh}
           startLevel={Math.min(midSave?.level ?? progress.unlocked, TOTAL_LEVELS)}
           hasResume={midSave !== null}
           completed={completedCount}
@@ -2558,39 +2665,46 @@ export default function App() {
           dailyDone={dailyDoneToday}
           dailyTier={dailyTierFor(today)}
           onContinue={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             if (midSave) void startCareerLevel(midSave.level, midSave);
             else void startCareerLevel(Math.min(progress.unlocked, TOTAL_LEVELS), null);
           }}
           onCampaign={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setMode("campaign");
           }}
           onDaily={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setDailyCalOpen(true);
           }}
           onStudio={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setStudioOpen(true);
           }}
           onStats={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setStatsOpen(true);
           }}
           onHelp={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setHelpOpen(true);
           }}
           onSettings={() => {
-            startAmbience(theme.ambience);
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             setSettingsOpen(true);
           }}
         />
@@ -2600,22 +2714,24 @@ export default function App() {
         <LevelSelect
           progress={progress}
           onSelect={(id) => {
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             void startCareerLevel(id, null);
           }}
           onBack={() => {
-            sfx.ui();
+            audioManager.playTap();
             setMode("menu");
           }}
         />
       )}
 
       {mode === "play" && (
-        <div data-screen="play" className="relative z-10 flex h-full w-full flex-col overflow-hidden">
-          {/* ---------- Clean, airy single-row HUD (>= 60px top clearance) ---------- */}
+        <div data-screen="play" className="relative z-10 flex h-full w-full flex-col">
+          {/* ---------- Clean, airy single-row HUD (56px top clearance inside 430x844) ---------- */}
           <header
-            className="relative z-20 flex shrink-0 items-center justify-between gap-2 px-3"
-            style={{ paddingTop: `max(${TOP_SAFE_CLEARANCE_PX}px, env(safe-area-inset-top))` }}
+            className="relative z-20 flex w-full shrink-0 items-center justify-between gap-2 px-3"
+            style={{ paddingTop: `${TOP_SAFE_CLEARANCE_PX}px` }}
           >
             {/* Left zone: Home + crisp Level label (+ Boss badge only on Milestone levels) */}
             <div className="flex min-w-0 items-center gap-2">
@@ -2629,7 +2745,7 @@ export default function App() {
               <div className="flex min-w-0 items-center gap-1.5" style={{ textShadow: "0 1.5px 3px rgba(18,5,28,0.65)" }}>
                 <span
                   key={level}
-                  className="anim-level font-display whitespace-nowrap text-[clamp(1rem,4.4cqw,1.3rem)] leading-none text-foam tabular-nums"
+                  className="anim-level font-display whitespace-nowrap text-lg leading-none text-foam tabular-nums"
                 >
                   {playMode === "daily" ? "Daily" : `Lv ${level}`}
                 </span>
@@ -2654,7 +2770,7 @@ export default function App() {
               className="chip flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 tabular-nums"
               title={starHintText}
             >
-              <span className="font-display text-[clamp(0.85rem,3.6cqw,1rem)] leading-none text-foam">
+              <span className="font-display text-sm leading-none text-foam">
                 {moves}
                 {par > 0 && <span className="text-xs text-fog/60">/{par}</span>}
               </span>
@@ -2672,12 +2788,70 @@ export default function App() {
               </span>
             </div>
 
-            {/* Right zone: Single clean Pause/Menu sheet trigger */}
-            <HudBtn label="Game Menu (M)" onClick={() => setPauseOpen(true)}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-            </HudBtn>
+            {/* Right zone: Quick Audio Mute toggle + Pause/Menu sheet trigger */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <HudBtn
+                label={hostMuted ? "Audio muted by host" : muted ? "Unmute Audio" : "Mute Audio"}
+                disabled={hostMuted}
+                pressed={hostMuted || muted}
+                dataAttr={{ "data-hud-mute": "true" }}
+                onClick={() => {
+                  if (hostMuted) return;
+                  audioManager.init();
+                  const nextMuted = !muted;
+                  setMuted(nextMuted);
+                  audioManager.setMuted(nextMuted, true);
+                  if (!nextMuted) {
+                    if (music) audioManager.startBGM(theme.ambience);
+                    audioManager.playTap();
+                  }
+                }}
+              >
+                {hostMuted || muted ? (
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M11 5.5 6.5 9.2H3.5a1 1 0 0 0-1 1v3.6a1 1 0 0 0 1 1h3l4.5 3.7V5.5Z"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="m16 9.5 5 5m0-5-5 5"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                ) : (
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M11 5.5 6.5 9.2H3.5a1 1 0 0 0-1 1v3.6a1 1 0 0 0 1 1h3l4.5 3.7V5.5Z"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M15.4 8.8a4.5 4.5 0 0 1 0 6.4M18.4 6.2a8.2 8.2 0 0 1 0 11.6"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                )}
+              </HudBtn>
+              <HudBtn
+                label="Game Menu (M)"
+                onClick={() => {
+                  audioManager.init();
+                  audioManager.playTap();
+                  setPauseOpen(true);
+                }}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                </svg>
+              </HudBtn>
+            </div>
           </header>
 
           {/* Dramatic Non-Blocking Boss / Milestone Intro Banner */}
@@ -2701,9 +2875,11 @@ export default function App() {
                   </span>
                   <TierBadgeIcon tier={bossBanner.info.tier} className="h-4 w-4 shrink-0" />
                 </div>
-                <div className="mt-1 text-[11px] font-extrabold text-foam/90">
-                  Clear Bonus: <span className="text-sun">{formatMilestoneReward(bossBanner.info.reward)}</span>
-                </div>
+                {formatMilestoneReward(bossBanner.info.reward) && (
+                  <div className="mt-1 text-[11px] font-extrabold text-foam/90">
+                    Clear Bonus: <span className="text-sun">{formatMilestoneReward(bossBanner.info.reward)}</span>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2735,215 +2911,230 @@ export default function App() {
             </div>
           )}
 
+          {/* smooth flow chain celebratory callout */}
+          {flowCallout && !winOpen && (
+            <div
+              key={flowCallout.key}
+              data-overlay="flow-callout"
+              className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-3"
+            >
+              <div
+                className="anim-flow-callout font-display rounded-2xl border-2 border-[#1c0925]/70 bg-[#1a0a24]/88 px-4 py-1 text-lg tracking-wide shadow-lg backdrop-blur-sm"
+                style={{
+                  color: flowCallout.accent,
+                  textShadow: `0 2px 10px ${flowCallout.glow}`,
+                  boxShadow: `0 6px 20px ${flowCallout.glow}`,
+                }}
+              >
+                {flowCallout.label}
+              </div>
+            </div>
+          )}
+
           {/* dead-end soft-lock reminder */}
           {isDeadEnd && (
             <div data-overlay="dead-end" className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3">
-              <div className="anim-drop chip flex max-w-full items-center gap-2 rounded-full border-coral/60 px-4 py-1.5">
-                <span className="font-display text-xs text-coral">
-                  No pours left — tap Undo or Restart
+              <div className="anim-drop chip flex max-w-full items-center gap-2 rounded-full border-sun/65 px-4 py-1.5 shadow-lg">
+                <span className="font-display text-xs text-sun">
+                  {!extraBottleDisabled
+                    ? "No pours left — try Undo or +Bottle"
+                    : "No pours left — tap Undo or Restart"}
                 </span>
               </div>
             </div>
           )}
 
-          {/* hint status */}
-          {hint && !isDeadEnd && (
-            <div data-overlay="hint-status" className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3">
-              <div className="anim-drop chip max-w-full rounded-full px-4 py-1.5">
-                <span className="font-display text-[11px] text-sun">
-                  {hint.optimal ? "Optimal move" : "Suggested move"} · follow the golden arrow
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* ---------- bottle area (ResizeObserver-measured playfield) ---------- */}
-          <main
-            ref={playfieldRef}
-            className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-2 pb-1"
-            style={{ gap: `${metrics.gapYPx}px` }}
-          >
-            {rowSlices.map((row, ri) => (
-              <div
-                key={`${level}-${playMode}-${ri}`}
-                className="flex items-end justify-center"
-                style={{ gap: `${metrics.gapXPx}px` }}
+          {/* ---------- bottle area (ResizeObserver-measured 430x844 playfield) ---------- */}
+          {(() => {
+            const isHintActive = hint !== null && !isDeadEnd && !winOpen && !campaignComplete;
+            return (
+              <main
+                ref={playfieldRef}
+                className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center justify-center px-3 pb-2"
+                style={{ gap: `${metrics.gapYPx}px` }}
               >
-                {row.map((b) => {
-                  const i = deal.indexOf(b);
-                  return (
-                    <div
-                      key={b.id}
-                      ref={(el) => {
-                        bottleEls.current[i] = el;
-                      }}
-                      className="anim-rise"
-                      style={{ width: bottleW, animationDelay: `${i * 35}ms` }}
-                    >
-                      <Bottle
-                        data={b}
-                        index={i}
-                        onTap={handleBottle}
-                        onDragStart={handleBottlePointerDown}
-                        visualFill={visualFillFor(i, b)}
-                        selected={selected === i}
-                        hint={isHint(i, b)}
-                        dragTarget={dragTarget === i}
-                        hintSource={hint?.from === i}
-                        hintTarget={hint?.to === i}
-                        pourShift={pour && pour.from === i ? pour.shift : null}
-                        bubbling={pour !== null && pour.to === i}
-                        celebrate={winOpen && !b.sink && b.units.length > 0}
-                        completed={isBottleFullSorted(b)}
-                        completeSignal={completeSignals[i] ?? 0}
-                        gulpSignal={gulps[i] ?? 0}
-                        sinkSwirlSignal={sinkSwirls[i] ?? 0}
-                        flashSignal={flashes[i] ?? 0}
-                        shakeSignal={shakes[i] ?? 0}
-                        interactive={!winOpen && !campaignComplete}
-                        sloshing={!pour || (pour.from !== i && pour.to !== i)}
-                        darkTheme={theme.darkMode}
-                        colorBlind={colorBlind}
-                        reducedMotion={reducedMotion}
-                        bottleShape={cosmetics.shape}
-                        liquidStyle={cosmetics.liquid}
-                        capStyle={cosmetics.cap}
-                        keyLabel={showKeyHints && i < 10 ? String((i + 1) % 10) : undefined}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                {rowSlices.map((row, ri) => (
+                  <div
+                    key={`${level}-${playMode}-${ri}`}
+                    className="flex items-end justify-center"
+                    style={{ gap: `${metrics.gapXPx}px` }}
+                  >
+                    {row.map((b) => {
+                      const i = deal.indexOf(b);
+                      const isHintSource = isHintActive && hint.from === i;
+                      const isHintTarget = isHintActive && hint.to === i;
+                      const isHintDimmed = isHintActive && !isHintSource && !isHintTarget;
+                      return (
+                        <div
+                          key={b.id}
+                          ref={(el) => {
+                            bottleEls.current[i] = el;
+                          }}
+                          className="anim-rise relative"
+                          style={{
+                            width: bottleW,
+                            animationDelay: `${i * 35}ms`,
+                            zIndex: isHintSource || isHintTarget ? 35 : isHintDimmed ? 5 : undefined,
+                          }}
+                        >
+                          <Bottle
+                            data={b}
+                            index={i}
+                            onTap={handleBottle}
+                            visualFill={visualFillFor(i, b)}
+                            selected={selected === i}
+                            hintSource={isHintSource}
+                            hintTarget={isHintTarget}
+                            hintReadyToPour={isHintTarget && selected === hint?.from}
+                            hintDimmed={isHintDimmed}
+                            pourShift={pour && pour.from === i ? pour.shift : null}
+                            bubbling={pour !== null && pour.to === i}
+                            celebrate={winOpen && b.units.length > 0}
+                            completed={isBottleFullSorted(b)}
+                            completeSignal={completeSignals[i] ?? 0}
+                            gulpSignal={gulps[i] ?? 0}
+                            flashSignal={flashes[i] ?? 0}
+                            shakeSignal={shakes[i] ?? 0}
+                            interactive={!winOpen && !campaignComplete}
+                            sloshing={!pour || (pour.from !== i && pour.to !== i)}
+                            darkTheme={theme.darkMode}
+                            colorBlind={colorBlind}
+                            reducedMotion={reducedMotion}
+                            bottleShape={cosmetics.shape}
+                            liquidStyle={cosmetics.liquid}
+                            capStyle={cosmetics.cap}
+                            keyLabel={showKeyHints && i < 10 ? String((i + 1) % 10) : undefined}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
 
-            {/* theme-matched shelf */}
-            <BiomeShelf style={theme.shelf} accent={theme.accent} />
-          </main>
+                {/* theme-matched shelf (softly dims during Spotlight Hint so glowing rings pop) */}
+                <div
+                  className="w-full transition-opacity duration-200"
+                  style={{ opacity: isHintActive ? 0.56 : 1 }}
+                >
+                  <BiomeShelf style={theme.shelf} accent={theme.accent} />
+                </div>
+              </main>
+            );
+          })()}
 
-          {/* ---------- Dual-thumb ergonomic action bar: [Restart] [UNDO] [+Bottle] [HINT] [Skip] ---------- */}
+          {/* ---------- Centered 430px Action Dock buttons aligned over the full-bleed 100vw dock strip ---------- */}
           <nav
-            className="relative z-20 shrink-0 border-t-2 px-3"
+            data-action-dock="bar"
+            className="dock-nav-bar relative z-20 shrink-0"
             style={{
-              paddingTop: metrics.compactActionBar ? "0.35rem" : "0.45rem",
-              paddingBottom: "max(12px, env(safe-area-inset-bottom))",
-              background: "var(--bar-bg)",
-              borderColor: "var(--bar-line)",
+              height: `${GAMEPLAY_DOCK_HEIGHT_PX}px`,
             }}
           >
-            <div className="mx-auto flex w-full items-end justify-between">
-              <ActionBtn
-                label="Restart"
-                tone="ghost"
-                compact={metrics.compactActionBar}
-                disabled={busy || isAdShowing}
-                onClick={restart}
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <path d="M20 12a8 8 0 1 1-2.34-5.66" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
-                  <path d="M20 3v4.5h-4.5" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+            <ActionBtn
+              label="Restart"
+              tone="ghost"
+              disabled={busy || isAdShowing}
+              onClick={restart}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M20 12a8 8 0 1 1-2.34-5.66" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+                <path d="M20 3v4.5h-4.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </ActionBtn>
+            <ActionBtn
+              label="Undo"
+              tone="wave"
+              count={undoBtnState.count}
+              ad={undoBtnState.showAdBadge}
+              adLabel="AD"
+              disabled={undoBtnState.disabled}
+              pulse={isDeadEnd && !undoBtnState.disabled}
+              onClick={handleUndo}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M8.5 5 4 9.5 8.5 14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M4 9.5h9a6 6 0 0 1 6 6v0a6 6 0 0 1-6 6h-3" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+            </ActionBtn>
+            <ActionBtn
+              label="+Bottle"
+              tone="mint"
+              count={powerups.bottles}
+              ad={powerups.bottles === 0 && extraUsed < MAX_EXTRA_BOTTLES && canOfferRewarded}
+              adLabel="AD"
+              disabled={extraBottleDisabled}
+              pulse={isDeadEnd && !extraBottleDisabled}
+              onClick={() => requestReward("bottle")}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M9.5 2.5h5v3.2c0 2 3.5 3 3.5 6.3v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-7c0-3.3 3.5-4.3 3.5-6.3V2.5Z" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+                <path d="M12 10.5v6M9 13.5h6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
+            </ActionBtn>
+            <ActionBtn
+              label={hintLoading ? "Solving…" : "Hint"}
+              ariaLabel="Hint"
+              tone="wave"
+              count={powerups.hints}
+              activeBadge={formatHintComboBadge(hintCombo)}
+              ad={powerups.hints === 0 && canOfferRewarded}
+              adLabel="AD"
+              disabled={
+                busy ||
+                winOpen ||
+                hintLoading ||
+                isAdShowing ||
+                (rewardedDisabledByHost && powerups.hints === 0 && hintCombo.remaining === 0)
+              }
+              onClick={() => requestReward("hint")}
+            >
+              {hintLoading ? (
+                <svg width="24" height="24" viewBox="0 0 24 24" className="animate-spin text-sun">
+                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" strokeDasharray="40 20" fill="none" />
                 </svg>
-              </ActionBtn>
-              <ActionBtn
-                label="Undo"
-                tone="wave"
-                emphasized
-                compact={metrics.compactActionBar}
-                disabled={busy || winOpen || isAdShowing || history.length === 0}
-                onClick={undo}
-              >
+              ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                  <path d="M8.5 5 4 9.5 8.5 14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M4 9.5h9a6 6 0 0 1 6 6v0a6 6 0 0 1-6 6h-3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+                  <path d="M12 3a6.5 6.5 0 0 1 3.7 11.8c-.8.6-1.2 1.3-1.2 2.2h-5c0-.9-.4-1.6-1.2-2.2A6.5 6.5 0 0 1 12 3Z" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+                  <path d="M9.8 20h4.4M10.5 22h3" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
                 </svg>
-              </ActionBtn>
-              <ActionBtn
-                label="+Bottle"
-                tone="mint"
-                count={powerups.bottles}
-                ad={canOfferRewarded && powerups.bottles === 0}
-                compact={metrics.compactActionBar}
-                disabled={
-                  busy ||
-                  winOpen ||
-                  isAdShowing ||
-                  extraUsed >= MAX_EXTRA_BOTTLES ||
-                  (rewardedDisabledByHost && powerups.bottles === 0)
-                }
-                onClick={() => requestReward("bottle")}
-              >
-                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
-                  <path d="M9.5 2.5h5v3.2c0 2 3.5 3 3.5 6.3v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19v-7c0-3.3 3.5-4.3 3.5-6.3V2.5Z" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
-                  <path d="M12 10.5v6M9 13.5h6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-                </svg>
-              </ActionBtn>
-              <ActionBtn
-                label={hintLoading ? "Solving…" : "Hint"}
-                ariaLabel="Hint"
-                tone="wave"
-                emphasized
-                count={powerups.hints}
-                ad={canOfferRewarded && powerups.hints === 0}
-                showVideoTag={canOfferRewarded}
-                compact={metrics.compactActionBar}
-                disabled={
-                  busy ||
-                  winOpen ||
-                  hintLoading ||
-                  isAdShowing ||
-                  (rewardedDisabledByHost && powerups.hints === 0)
-                }
-                onClick={() => requestReward("hint")}
-              >
-                {hintLoading ? (
-                  <svg width="24" height="24" viewBox="0 0 24 24" className="animate-spin text-sun">
-                    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" strokeDasharray="40 20" fill="none" />
-                  </svg>
-                ) : (
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                    <path d="M12 3a6.5 6.5 0 0 1 3.7 11.8c-.8.6-1.2 1.3-1.2 2.2h-5c0-.9-.4-1.6-1.2-2.2A6.5 6.5 0 0 1 12 3Z" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
-                    <path d="M9.8 20h4.4M10.5 22h3" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                  </svg>
-                )}
-              </ActionBtn>
-              <ActionBtn
-                label="Skip"
-                ariaLabel="Skip Level"
-                tone="coral"
-                count={powerups.skips}
-                ad={canOfferRewarded && powerups.skips === 0}
-                showVideoTag={canOfferRewarded}
-                compact={metrics.compactActionBar}
-                disabled={
-                  busy ||
-                  winOpen ||
-                  isAdShowing ||
-                  (rewardedDisabledByHost && powerups.skips === 0)
-                }
-                lockedMsg={playMode !== "career" ? "Skip is for career levels" : undefined}
-                onLockedTap={(msg) => {
-                  sfx.drop();
-                  buzz(12);
-                  showToast(msg);
-                }}
-                onClick={() => requestReward("skip")}
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <path d="M5 5.5v13l8-6.5-8-6.5Z" fill="currentColor" />
-                  <path d="M17.5 5v14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-                </svg>
-              </ActionBtn>
-            </div>
+              )}
+            </ActionBtn>
+            <ActionBtn
+              label="Skip"
+              ariaLabel="Skip Level"
+              tone="coral"
+              count={playMode === "career" ? powerups.skips : undefined}
+              ad={playMode === "career" && powerups.skips === 0 && canOfferRewarded}
+              adLabel={`${skipAdProgress}/${SKIP_ADS_REQUIRED}`}
+              disabled={
+                busy ||
+                winOpen ||
+                isAdShowing ||
+                (playMode === "career" && rewardedDisabledByHost && powerups.skips === 0)
+              }
+              lockedMsg={playMode !== "career" ? "Skip is for career levels" : undefined}
+              onLockedTap={(msg) => {
+                audioManager.playError();
+                buzz(12);
+                showToast(msg);
+              }}
+              onClick={() => requestReward("skip")}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M5 5.5v13l8-6.5-8-6.5Z" fill="currentColor" />
+                <path d="M17.5 5v14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+              </svg>
+            </ActionBtn>
           </nav>
 
           {/* tutorial coach */}
           {tutStep !== null && !hint && level === 1 && !anyModalOpen && !hostPaused && !adPaused && (
             <Tutorial
               step={tutStep}
-              compact={vh < 540}
               onSkip={() => {
                 setTutStep(null);
                 setTutDone(true);
-                sfx.ui();
+                audioManager.playTap();
               }}
             />
           )}
@@ -2964,8 +3155,9 @@ export default function App() {
 
       {/* dealing splash */}
       {dealing !== null && (
-        <div data-overlay="dealing" className="stage-bg absolute inset-0 z-[55] flex flex-col items-center justify-center gap-3 px-4">
-          <div className="relative">
+        <div data-overlay="dealing" className="absolute inset-0 z-[55] flex flex-col items-center justify-center gap-3 px-4">
+          <div className="stage-bg pointer-events-none absolute -inset-[2400px] z-0" />
+          <div className="relative z-10">
             {!reducedMotion && (
               <>
                 <div className="anim-ring-expand absolute -inset-6 rounded-full border-[3px]" style={{ borderColor: "var(--accent, #ffd23f)" }} />
@@ -2974,7 +3166,7 @@ export default function App() {
             )}
             <BootFlask />
           </div>
-          <div className="font-display text-lg text-foam" style={{ textShadow: "0 2px 4px rgba(20,6,30,0.5)" }}>
+          <div className="font-display relative z-10 text-lg text-foam" style={{ textShadow: "0 2px 4px rgba(20,6,30,0.5)" }}>
             {dealing === "daily" ? "Dealing daily puzzle…" : `Dealing Level ${dealing}…`}
           </div>
         </div>
@@ -2982,8 +3174,9 @@ export default function App() {
 
       {/* generation error */}
       {genError !== null && (
-        <div data-modal="gen-error" className="absolute inset-0 z-[56] flex items-center justify-center bg-[#170a20]/85 px-4 py-6">
-          <div className="panel anim-rise w-full max-w-xs rounded-3xl p-6 text-center">
+        <div data-modal="gen-error" className="absolute inset-0 z-[56] flex items-center justify-center px-4 py-6">
+          <div className="pointer-events-none absolute -inset-[2400px] z-0 bg-[#170a20]/85" />
+          <div className="panel anim-rise relative z-10 w-full max-w-xs rounded-3xl p-6 text-center">
             <h2 className="font-display text-xl text-foam">Level {genError} jammed</h2>
             <p className="mt-2 text-xs font-semibold text-fog">
               This puzzle couldn&apos;t be prepared right now — tap Retry to deal it cleanly.
@@ -3000,16 +3193,19 @@ export default function App() {
 
       {/* boot splash */}
       {boot && (
-        <div data-overlay="boot" className="stage-bg absolute inset-0 z-[70] flex flex-col items-center justify-center gap-3.5 px-6">
-          <BootFlask />
-          <div className="wordmark font-display anim-drop text-4xl tracking-tight">
+        <div data-overlay="boot" className="absolute inset-0 z-[70] flex flex-col items-center justify-center gap-3.5 px-6">
+          <div className="stage-bg pointer-events-none absolute -inset-[2400px] z-0" />
+          <div className="relative z-10">
+            <BootFlask />
+          </div>
+          <div className="wordmark font-display anim-drop relative z-10 text-4xl tracking-tight">
             POUR<span className="text-sun">FECT</span>
           </div>
           <div
-            className="anim-glow text-[11px] font-extrabold tracking-[0.26em] text-foam/85 uppercase"
-            style={{ textShadow: "0 1.5px 4px rgba(18,5,28,0.65)" }}
+            className="anim-glow font-display relative z-10 text-xs font-extrabold tracking-[0.28em] text-sun uppercase"
+            style={{ textShadow: "0 2px 0 #241030, 0 2px 6px rgba(18,5,28,0.65)" }}
           >
-            pouring your world
+            WATER SORT
           </div>
         </div>
       )}
@@ -3028,15 +3224,16 @@ export default function App() {
           streak={winStats.streak}
           milestoneLabel={winStats.milestoneLabel}
           bonusRewardText={winStats.bonusRewardText}
+          nextUnlock={winStats.nextUnlock}
           nextLabel={playMode === "daily" ? "Daily Calendar" : "Next level"}
           levelsLabel={playMode === "daily" ? "Menu" : "Levels"}
           onNext={handleNext}
           onReplay={() => {
-            sfx.ui();
+            audioManager.playTap();
             restart();
           }}
           onLevels={() => {
-            sfx.ui();
+            audioManager.playTap();
             if (playMode === "career") {
               setWinOpen(false);
               setMode("campaign");
@@ -3052,12 +3249,12 @@ export default function App() {
           totalStars={earnedStars}
           levelsCleared={completedCount}
           onCampaign={() => {
-            sfx.ui();
+            audioManager.playTap();
             setCampaignComplete(false);
             setMode("campaign");
           }}
           onDaily={() => {
-            sfx.ui();
+            audioManager.playTap();
             setCampaignComplete(false);
             setDailyCalOpen(true);
           }}
@@ -3067,40 +3264,62 @@ export default function App() {
 
       {pauseOpen && (
         <PauseMenuOverlay
-          sound={!muted}
-          music={music}
-          quickPour={quickPour}
+          sound={sfxOn && !muted}
+          music={music && !muted}
           colorBlind={colorBlind}
           reducedMotion={reducedMotion}
           hostMuted={hostMuted}
           onSound={() => {
-            if (!hostMuted) setMuted((m) => !m);
+            if (!hostMuted) {
+              audioManager.init();
+              const nextSfx = !(sfxOn && !muted);
+              if (nextSfx && muted) {
+                setMuted(false);
+                audioManager.setMuted(false, true);
+              }
+              setSfxOn(nextSfx);
+              audioManager.setSfxEnabled(nextSfx, true);
+              if (nextSfx) audioManager.playTap();
+            }
           }}
           onMusic={() => {
             if (!hostMuted) {
-              setMusic((m) => {
-                if (!m) startAmbience(theme.ambience);
-                return !m;
-              });
+              audioManager.init();
+              const nextMusic = !(music && !muted);
+              if (nextMusic && muted) {
+                setMuted(false);
+                audioManager.setMuted(false, true);
+              }
+              setMusic(nextMusic);
+              audioManager.setBgmEnabled(nextMusic, true);
+              if (nextMusic) audioManager.startBGM(theme.ambience);
             }
           }}
-          onQuickPour={() => {
-            sfx.ui();
-            setQuickPour((v) => !v);
-          }}
           onColorBlind={() => {
-            sfx.ui();
+            audioManager.playTap();
             setColorBlind((v) => !v);
           }}
           onReducedMotion={() => {
-            sfx.ui();
+            audioManager.playTap();
             setReducedMotion((v) => !v);
           }}
-          onStudio={() => setStudioOpen(true)}
-          onHelp={() => setHelpOpen(true)}
-          onSettings={() => setSettingsOpen(true)}
+          onStudio={() => {
+            audioManager.playTap();
+            setStudioOpen(true);
+          }}
+          onHelp={() => {
+            audioManager.playTap();
+            setHelpOpen(true);
+          }}
+          onSettings={() => {
+            audioManager.playTap();
+            setSettingsOpen(true);
+          }}
           onHome={goHome}
-          onClose={() => setPauseOpen(false)}
+          onClose={() => {
+            audioManager.playTap();
+            setPauseOpen(false);
+          }}
         />
       )}
 
@@ -3110,11 +3329,14 @@ export default function App() {
           cosmetics={cosmetics}
           colorBlind={colorBlind}
           onChange={(next) => {
-            sfx.ui();
+            audioManager.playTap();
             setCosmetics(next);
             saveCosmetics(next);
           }}
-          onClose={() => setStudioOpen(false)}
+          onClose={() => {
+            audioManager.playTap();
+            setStudioOpen(false);
+          }}
         />
       )}
 
@@ -3122,10 +3344,15 @@ export default function App() {
         <DailyCalendarOverlay
           daily={dailySave}
           onPlayDate={(dateKey) => {
-            sfx.ui();
+            audioManager.init();
+            audioManager.startBGM(theme.ambience);
+            audioManager.playTap();
             startDaily(dateKey);
           }}
-          onClose={() => setDailyCalOpen(false)}
+          onClose={() => {
+            audioManager.playTap();
+            setDailyCalOpen(false);
+          }}
         />
       )}
 
@@ -3134,37 +3361,70 @@ export default function App() {
           progress={progress}
           daily={dailySave}
           stats={stats}
-          onClose={() => setStatsOpen(false)}
+          onClose={() => {
+            audioManager.playTap();
+            setStatsOpen(false);
+          }}
         />
       )}
 
-      {helpOpen && <HelpOverlay rewardedSupported={rewardedSupported} onClose={() => setHelpOpen(false)} />}
+      {helpOpen && (
+        <HelpOverlay
+          rewardedSupported={rewardedSupported}
+          onClose={() => {
+            audioManager.playTap();
+            setHelpOpen(false);
+          }}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsOverlay
-          sound={!muted}
-          music={music}
+          sound={sfxOn && !muted}
+          music={music && !muted}
           haptics={haptics}
-          quickPour={quickPour}
           colorBlind={colorBlind}
           reducedMotion={reducedMotion}
           hostMuted={hostMuted}
           rewardedSupported={rewardedSupported}
           onSound={() => {
-            if (!hostMuted) setMuted((m) => !m);
+            if (!hostMuted) {
+              audioManager.init();
+              const nextSfx = !(sfxOn && !muted);
+              if (nextSfx && muted) {
+                setMuted(false);
+                audioManager.setMuted(false, true);
+              }
+              setSfxOn(nextSfx);
+              audioManager.setSfxEnabled(nextSfx, true);
+              if (nextSfx) audioManager.playTap();
+            }
           }}
           onMusic={() => {
             if (!hostMuted) {
-              setMusic((m) => {
-                if (!m) startAmbience(theme.ambience);
-                return !m;
-              });
+              audioManager.init();
+              const nextMusic = !(music && !muted);
+              if (nextMusic && muted) {
+                setMuted(false);
+                audioManager.setMuted(false, true);
+              }
+              setMusic(nextMusic);
+              audioManager.setBgmEnabled(nextMusic, true);
+              if (nextMusic) audioManager.startBGM(theme.ambience);
             }
           }}
-          onHaptics={() => setHaptics((h) => !h)}
-          onQuickPour={() => setQuickPour((v) => !v)}
-          onColorBlind={() => setColorBlind((v) => !v)}
-          onReducedMotion={() => setReducedMotion((v) => !v)}
+          onHaptics={() => {
+            audioManager.playTap();
+            setHaptics((h) => !h);
+          }}
+          onColorBlind={() => {
+            audioManager.playTap();
+            setColorBlind((v) => !v);
+          }}
+          onReducedMotion={() => {
+            audioManager.playTap();
+            setReducedMotion((v) => !v);
+          }}
           onReset={() => {
             const np = defaultProgress();
             setProgress(np);
@@ -3183,24 +3443,47 @@ export default function App() {
             const npow = defaultPowerups();
             setPowerups(npow);
             savePowerups(npow);
-            sfx.ui();
+            setUndosRemaining(FREE_UNDOS_PER_LEVEL);
+            undosRemainingRef.current = FREE_UNDOS_PER_LEVEL;
+            setSkipAdProgress(0);
+            skipAdProgressRef.current = 0;
+            audioManager.playTap();
           }}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            audioManager.playTap();
+            setSettingsOpen(false);
+          }}
         />
       )}
 
+      {canOfferRewarded && confirmKind === "undo" && (
+        <RewardConfirm
+          title="Out of free undos?"
+          body={
+            !rewardedLocalPreview
+              ? "Watch a short ad to immediately undo your last pour."
+              : "Local preview — continue to immediately undo your last pour."
+          }
+          rewardLabel="1 undo"
+          tone="wave"
+          busy={isAdShowing}
+          localPreview={rewardedLocalPreview}
+          onWatch={watchAd}
+          onCancel={() => setConfirmKind(null)}
+        />
+      )}
       {canOfferRewarded && confirmKind === "hint" && (
         <RewardConfirm
           title="Need a nudge?"
           body={
-            bridgeActive
-              ? "Watch a short ad and we'll highlight the strongest next pour on your current board."
-              : "No ad SDK detected in local preview — continue to test the Hint solver on your current board."
+            !rewardedLocalPreview
+              ? "Watch a short ad and we'll guide you through the next 3 best moves in a row."
+              : "Local preview — continue to guide the next 3 best moves in a row on your board."
           }
-          rewardLabel="get hint"
+          rewardLabel="3-move hint"
           tone="wave"
           busy={isAdShowing}
-          localPreview={!bridgeActive}
+          localPreview={rewardedLocalPreview}
           onWatch={watchAd}
           onCancel={() => setConfirmKind(null)}
         />
@@ -3209,34 +3492,41 @@ export default function App() {
         <RewardConfirm
           title="Running out of room?"
           body={
-            bridgeActive
-              ? "Watch a short ad to add one spare empty bottle for this attempt."
-              : "No ad SDK detected in local preview — continue to add one spare bottle."
+            !rewardedLocalPreview
+              ? "Watch a short ad to immediately add one spare empty bottle for this attempt."
+              : "Local preview — continue to immediately add one spare empty bottle."
           }
           rewardLabel="+1 bottle"
           tone="mint"
           busy={isAdShowing}
-          localPreview={!bridgeActive}
+          localPreview={rewardedLocalPreview}
           onWatch={watchAd}
           onCancel={() => setConfirmKind(null)}
         />
       )}
       {canOfferRewarded && confirmKind === "skip" && (
         <RewardConfirm
-          title="Skip this level?"
+          title={skipAdProgress === 0 ? "Skip this level?" : "1 more ad to skip!"}
           body={
-            bridgeActive
-              ? "Watch a short ad to jump to the next level. Skipped levels stay replayable anytime."
-              : "No ad SDK detected in local preview — continue to skip to the next level."
+            skipAdProgress === 0
+              ? !rewardedLocalPreview
+                ? "Watch 2 short ads to jump to the next level. Skipped levels stay replayable anytime."
+                : "Local preview — skip takes 2 ads (0/2 watched). Continue for Ad 1 of 2."
+              : !rewardedLocalPreview
+                ? "1/2 Ads watched — watch 1 final short ad to jump straight to the next level."
+                : "Local preview — 1/2 Ads watched. Continue for Ad 2 of 2 to skip now."
           }
-          rewardLabel="skip level"
+          rewardLabel={skipAdProgress === 0 ? "ad 1/2" : "skip (2/2)"}
           tone="coral"
           busy={isAdShowing}
-          localPreview={!bridgeActive}
+          localPreview={rewardedLocalPreview}
+          stepProgress={{ current: skipAdProgress, total: SKIP_ADS_REQUIRED }}
           onWatch={watchAd}
           onCancel={() => setConfirmKind(null)}
         />
       )}
+          <div id="modal-root" className="pointer-events-none absolute inset-0 z-[50]" />
+        </div>
       </div>
     </div>
   );

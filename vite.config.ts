@@ -21,6 +21,11 @@ export default defineConfig(({ command }) => ({
     assetsInlineLimit: 100_000_000,
     reportCompressedSize: false,
   },
+  server: {
+    port: 3000,
+    host: "0.0.0.0",
+    hmr: process.env.DISABLE_HMR !== "true",
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

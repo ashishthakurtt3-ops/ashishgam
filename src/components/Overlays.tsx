@@ -1,45 +1,14 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { LIQUIDS } from "../game/levels";
 import { TIER_LABEL, TOTAL_LEVELS, type Tier } from "../game/difficulty";
 import { sfx } from "../game/audio";
-import { computeStartScreenMetrics, TOP_SAFE_CLEARANCE_PX } from "../utils/viewportLayout";
+import type { NextUnlockProgress } from "../game/flowHelpers";
 import BottomSheet from "./BottomSheet";
+import { MascotMark, StartHeroArtwork } from "./StartHeroShowcase";
+
+export { MascotMark };
 
 /* ---------- shared icons ---------- */
-
-export function MascotMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 64 64" className={className}>
-      <defs>
-        <clipPath id="mascot-clip">
-          <path d="M26 8h12v8c0 4.5 12 8 12 17v17a8 8 0 0 1-8 8H22a8 8 0 0 1-8-8V33c0-9 12-12.5 12-17V8Z" />
-        </clipPath>
-      </defs>
-      <g clipPath="url(#mascot-clip)">
-        <rect x="10" y="34" width="44" height="26" fill="#a4e63d" />
-        <rect x="10" y="24" width="44" height="12" fill="#ff5ea8" />
-        <ellipse cx="32" cy="35.5" rx="22" ry="3.4" fill="#c9f79b" opacity="0.9" />
-        <rect x="17" y="12" width="5" height="42" rx="2.5" fill="rgba(255,255,255,0.35)" />
-      </g>
-      <path
-        d="M26 8h12v8c0 4.5 12 8 12 17v17a8 8 0 0 1-8 8H22a8 8 0 0 1-8-8V33c0-9 12-12.5 12-17V8Z"
-        fill="none"
-        stroke="#241030"
-        strokeWidth="4"
-        strokeLinejoin="round"
-      />
-      <rect x="23" y="4.5" width="18" height="6" rx="3" fill="#ffd23f" stroke="#241030" strokeWidth="3" />
-      <circle cx="27.5" cy="42" r="2.6" fill="#241030" />
-      <circle cx="37" cy="42" r="2.6" fill="#241030" />
-      <circle cx="26.6" cy="41.2" r="0.9" fill="#fdf3f7" />
-      <circle cx="36.1" cy="41.2" r="0.9" fill="#fdf3f7" />
-      <path d="M28 48.5c2.6 2.4 7.6 2.4 10.2 0" stroke="#241030" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-      <circle cx="23.5" cy="46.5" r="2" fill="#ff5ea8" opacity="0.55" />
-      <circle cx="42.5" cy="46.5" r="2" fill="#ff5ea8" opacity="0.55" />
-    </svg>
-  );
-}
 
 export function StarIcon({ className, filled, size = 40, delay = 0 }: { className?: string; filled: boolean; size?: number; delay?: number }) {
   return (
@@ -150,231 +119,15 @@ export function MiniStars({ count, size = 10 }: { count: number; size?: number }
   );
 }
 
-function HeroPourDiorama({
-  accent,
-  accent2,
-  reducedMotion,
-}: {
-  accent: string;
-  accent2: string;
-  reducedMotion: boolean;
-}) {
-  const bottleInnerPath =
-    "M41 16 L59 16 L59 40 C59 56 76 62 76 80 L76 204 C76 214 69 221 60 221 L40 221 C31 221 24 214 24 204 L24 80 C24 62 41 56 41 40 Z";
-  const bottleOuterPath =
-    "M36 10 L64 10 L64 38 C64 52 82 57 82 78 L82 206 C82 220 72 228 60 228 L40 228 C28 228 18 220 18 206 L18 78 C18 57 36 52 36 38 Z";
-
-  return (
-    <svg
-      viewBox="0 0 320 210"
-      className="h-full w-auto max-w-full overflow-visible select-none"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="hero-aura" cx="50%" cy="54%" r="50%">
-          <stop offset="0%" stopColor={accent2} stopOpacity="0.46" />
-          <stop offset="48%" stopColor={accent} stopOpacity="0.18" />
-          <stop offset="100%" stopColor={accent} stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="hero-stream-grad" x1="0" y1="0" x2="0.2" y2="1">
-          <stop offset="0%" stopColor="#ffe88c" />
-          <stop offset="45%" stopColor="#ffd23f" />
-          <stop offset="100%" stopColor="#ff9a3d" />
-        </linearGradient>
-        <linearGradient id="hero-pedestal" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="rgba(255,255,255,0.62)" />
-          <stop offset="100%" stopColor="rgba(255,255,255,0.22)" />
-        </linearGradient>
-        <clipPath id="hero-clip-left">
-          <path d={bottleInnerPath} />
-        </clipPath>
-        <clipPath id="hero-clip-center">
-          <path d={bottleInnerPath} />
-        </clipPath>
-        <clipPath id="hero-clip-right">
-          <path d={bottleInnerPath} />
-        </clipPath>
-      </defs>
-
-      {/* Soft luminous centerpiece halo */}
-      <ellipse cx="160" cy="112" rx="126" ry="78" fill="url(#hero-aura)" />
-
-      {/* Grounded floating cloud/glass pedestal */}
-      <ellipse cx="160" cy="196" rx="112" ry="12" fill="rgba(20,6,34,0.28)" />
-      <rect x="46" y="184" width="228" height="13" rx="6.5" fill="url(#hero-pedestal)" stroke="rgba(255,255,255,0.5)" strokeWidth="1.5" />
-      <ellipse cx="160" cy="187" rx="92" ry="2.6" fill="rgba(255,255,255,0.58)" />
-
-      {/* Ambient ground contact shadows for the three bottles */}
-      <ellipse cx="72" cy="191" rx="22" ry="4.5" fill="rgba(20,6,34,0.24)" />
-      <ellipse cx="160" cy="192" rx="30" ry="5.5" fill="rgba(20,6,34,0.34)" />
-      <ellipse cx="246" cy="191" rx="24" ry="4.5" fill="rgba(20,6,34,0.26)" />
-
-      {/* Flowing Citrine liquid arc cleanly exiting left spout and dropping down center neck */}
-      <g>
-        <path
-          d="M 101 22 Q 148 11, 159.5 35 L 159.5 112"
-          fill="none"
-          stroke="#ffaa2c"
-          strokeWidth="10"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.32"
-        />
-        <path
-          d="M 101 22 Q 148 11, 159.5 35 L 159.5 112"
-          fill="none"
-          stroke="url(#hero-stream-grad)"
-          strokeWidth="6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M 101 22 Q 148 11, 159.5 35 L 159.5 112"
-          fill="none"
-          stroke="#fff7d1"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeDasharray="10 18"
-          className={reducedMotion ? undefined : "hero-stream"}
-        />
-      </g>
-
-      {/* LEFT BOTTLE: gracefully tilting to pour Citrine gold */}
-      <g transform="translate(44 10) scale(0.56)">
-        <g
-          className={reducedMotion ? undefined : "hero-pour-tilt"}
-          style={reducedMotion ? { transform: "rotate(32deg)", transformOrigin: "65px 96px" } : undefined}
-        >
-          <g clipPath="url(#hero-clip-left)">
-            <rect x="12" y="150" width="76" height="75" fill={LIQUIDS[0].color} />
-            <rect x="12" y="150" width="76" height="5" fill={LIQUIDS[0].deep} opacity="0.7" />
-            <rect x="12" y="98" width="76" height="54" fill={LIQUIDS[2].color} />
-            <rect x="12" y="98" width="76" height="5" fill={LIQUIDS[2].deep} opacity="0.65" />
-            <ellipse cx="50" cy="100" rx="25" ry="4" fill={LIQUIDS[2].light} opacity="0.82" />
-            <rect x="30" y="76" width="8" height="136" rx="4" fill="rgba(255,255,255,0.34)" />
-          </g>
-          <path
-            d={bottleOuterPath}
-            fill="rgba(255,235,248,0.12)"
-            stroke="#241030"
-            strokeWidth="5.4"
-            strokeLinejoin="round"
-          />
-          <rect x="31" y="3" width="38" height="9.5" rx="4.75" fill="rgba(255,238,248,0.3)" stroke="#241030" strokeWidth="3.6" />
-          <path d="M26 84 C26 70 36 62 40 50" stroke="rgba(255,255,255,0.58)" strokeWidth="3.4" strokeLinecap="round" fill="none" />
-        </g>
-      </g>
-
-      {/* CENTER HERO BOTTLE: crystal receiver with glowing layered liquids, ripples & bubbles */}
-      <g transform="translate(122 25) scale(0.75)">
-        <g clipPath="url(#hero-clip-center)">
-          <g className={reducedMotion ? undefined : "anim-slosh"}>
-            {/* Layer 1 (bottom): Crimson */}
-            <rect x="12" y="186" width="76" height="38" fill={LIQUIDS[0].color} />
-            <rect x="12" y="186" width="76" height="4.5" fill={LIQUIDS[0].deep} opacity="0.7" />
-            {/* Layer 2: Lagoon cyan */}
-            <rect x="12" y="151" width="76" height="36.5" fill={LIQUIDS[5].color} />
-            <rect x="12" y="151" width="76" height="4.5" fill={LIQUIDS[5].deep} opacity="0.7" />
-            {/* Layer 3 (top receiving): Citrine gold matching the pouring stream */}
-            <rect x="12" y="114" width="76" height="38.5" fill={LIQUIDS[2].color} />
-            <rect x="12" y="114" width="76" height="4.5" fill={LIQUIDS[2].deep} opacity="0.65" />
-            {/* Animated impact meniscus ripple */}
-            <ellipse
-              cx="50"
-              cy="116"
-              rx="24"
-              ry="4.2"
-              fill={LIQUIDS[2].light}
-              className={reducedMotion ? undefined : "hero-ripple"}
-            />
-            <ellipse cx="50" cy="116" rx="11" ry="2.2" fill="#fffdf0" opacity="0.92" />
-            {/* Rising luminous micro-bubbles */}
-            {!reducedMotion && (
-              <>
-                <circle cx="42" cy="168" r="2.6" fill="#ffffff" className="hero-bubble" />
-                <circle cx="57" cy="182" r="2.1" fill="#fff6cc" className="hero-bubble" style={{ animationDelay: "0.9s" }} />
-                <circle cx="49" cy="154" r="1.9" fill="#ffffff" className="hero-bubble" style={{ animationDelay: "1.6s" }} />
-              </>
-            )}
-            {/* Glossy glass specular bar */}
-            <rect x="29" y="76" width="8.5" height="140" rx="4.2" fill="rgba(255,255,255,0.36)" />
-            <rect x="65" y="96" width="3.5" height="108" rx="1.75" fill="rgba(255,255,255,0.18)" />
-          </g>
-        </g>
-        <path
-          d={bottleOuterPath}
-          fill="rgba(255,244,252,0.1)"
-          stroke="#241030"
-          strokeWidth="5.2"
-          strokeLinejoin="round"
-        />
-        <rect x="31" y="3" width="38" height="9.5" rx="4.75" fill="rgba(255,244,252,0.34)" stroke="#241030" strokeWidth="3.6" />
-        <path d="M26 84 C26 70 36 62 40 50" stroke="rgba(255,255,255,0.68)" strokeWidth="3.6" strokeLinecap="round" fill="none" />
-      </g>
-
-      {/* RIGHT TROPHY BOTTLE: nested inner anim-float so outer translate/scale stays locked on the right */}
-      <g transform="translate(216 56) scale(0.58)">
-        <g
-          className={reducedMotion ? undefined : "anim-float"}
-          style={{ ["--fl-rot" as string]: "4deg", animationDelay: "0.8s" }}
-        >
-          {/* Warm completion aura */}
-          <ellipse cx="50" cy="136" rx="48" ry="72" fill="#4fe3a3" opacity="0.2" />
-          {/* Wooden cork stopper */}
-          <path d="M38 -8 L62 -8 L59 10 L41 10 Z" fill="#d99652" stroke="#241030" strokeWidth="3.8" strokeLinejoin="round" />
-          <rect x="42" y="-5" width="5" height="11" rx="2" fill="rgba(255,236,204,0.45)" />
-          <g clipPath="url(#hero-clip-right)">
-            <rect x="12" y="84" width="76" height="142" fill={LIQUIDS[4].color} />
-            <rect x="12" y="84" width="76" height="5" fill={LIQUIDS[4].deep} opacity="0.65" />
-            <ellipse cx="50" cy="87" rx="25" ry="4" fill={LIQUIDS[4].light} opacity="0.72" />
-            <rect x="29" y="76" width="8" height="140" rx="4" fill="rgba(255,255,255,0.38)" />
-          </g>
-          <path
-            d={bottleOuterPath}
-            fill="rgba(230,255,244,0.12)"
-            stroke="#241030"
-            strokeWidth="5.4"
-            strokeLinejoin="round"
-          />
-          <rect x="31" y="3" width="38" height="9.5" rx="4.75" fill="rgba(240,255,248,0.35)" stroke="#241030" strokeWidth="3.6" />
-          <path d="M26 84 C26 70 36 62 40 50" stroke="rgba(255,255,255,0.62)" strokeWidth="3.4" strokeLinecap="round" fill="none" />
-        </g>
-      </g>
-
-      {/* Twinkling 4-point crystal sparkles */}
-      {[
-        { x: 130, y: 20, s: 1, d: "0s", fill: "#fff7cc" },
-        { x: 208, y: 40, s: 0.85, d: "0.8s", fill: "#ffd23f" },
-        { x: 280, y: 78, s: 0.78, d: "1.5s", fill: "#a6ffe0" },
-        { x: 46, y: 112, s: 0.68, d: "1.9s", fill: "#ffd6ec" },
-      ].map((sp, i) => (
-        <g key={i} transform={`translate(${sp.x} ${sp.y}) scale(${sp.s})`}>
-          <path
-            d="M0 -9 Q 1.5 -1.5 9 0 Q 1.5 1.5 0 9 Q -1.5 1.5 -9 0 Q -1.5 -1.5 0 -9 Z"
-            fill={sp.fill}
-            className={reducedMotion ? undefined : "hero-sparkle"}
-            style={reducedMotion ? { opacity: 0.85 } : { animationDelay: sp.d }}
-          />
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-/* ---------- Start screen (flagship mobile-first intro, 9:32 -> 32:9 adaptive) ---------- */
+/* ---------- Start screen (locked to 430x844 logical stage) ---------- */
 
 export function StartScreen({
-  vw,
-  vh,
   startLevel,
   hasResume,
   completed,
   totalStars,
   chapterIndex,
   chapterName,
-  accent = "#ff5ea8",
-  accent2 = "#ffd23f",
-  reducedMotion = false,
   dailyStreak,
   dailyDone,
   dailyTier,
@@ -386,8 +139,6 @@ export function StartScreen({
   onHelp,
   onSettings,
 }: {
-  vw: number;
-  vh: number;
   startLevel: number;
   hasResume: boolean;
   completed: number;
@@ -408,48 +159,26 @@ export function StartScreen({
   onHelp: () => void;
   onSettings: () => void;
 }) {
-  const m = computeStartScreenMetrics(vw, vh);
   const pct = Math.min(100, Math.round((completed / TOTAL_LEVELS) * 100));
 
   return (
     <div
       data-screen="start"
-      className="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden px-4"
+      className="relative z-10 flex h-full w-full flex-col justify-between"
       style={{
-        paddingTop: `max(${TOP_SAFE_CLEARANCE_PX}px, env(safe-area-inset-top))`,
-        paddingBottom: "max(12px, env(safe-area-inset-bottom))",
+        paddingBottom: "14px",
       }}
     >
-      {/* Top showcase: Emblem lockup + Animated pouring hero diorama (flexes to available height) */}
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-hidden">
-        <div className="anim-drop flex shrink-0 items-center gap-2.5">
-          <MascotMark
-            className={`${reducedMotion ? "" : "anim-wiggle"} h-11 w-11 shrink-0 drop-shadow-[0_6px_10px_rgba(10,2,16,0.5)]`}
-          />
-          <h1 className="wordmark font-display text-[clamp(2.1rem,9.8cqw,3.5rem)] leading-none tracking-tight">
-            POUR<span className="text-sun">FECT</span>
-          </h1>
-        </div>
-
-        <p
-          className="anim-drop mt-1.5 shrink-0 text-xs font-extrabold tracking-wide text-foam/95"
-          style={{ animationDelay: "60ms", textShadow: "0 1.5px 4px rgba(18,5,28,0.75)" }}
-        >
-          Ch. {chapterIndex} · {chapterName}
-        </p>
-
-        {/* Animated Hero Pouring Diorama — flexes & caps strictly inside remaining vertical room */}
-        <div
-          className="anim-rise relative mt-1.5 flex min-h-0 w-full max-w-[320px] flex-1 items-center justify-center"
-          style={{ maxHeight: `${m.sceneHeightPx}px`, animationDelay: "110ms" }}
-        >
-          <HeroPourDiorama accent={accent} accent2={accent2} reducedMotion={reducedMotion} />
-        </div>
+      {/* Full-width 3:4 StartScreen hero illustration matching the shared design */}
+      <div className="flex w-full shrink-0 flex-col items-center">
+        <StartHeroArtwork
+          chapterIndex={chapterIndex}
+          chapterName={chapterName}
+        />
       </div>
 
       {/* Lower Thumb-Zone: Progress + Dominant CTA + Clean utility row */}
-      <div className="mt-2 flex w-full shrink-0 flex-col items-center">
-        {/* Sleek single-elevation campaign progress */}
+      <div className="mt-auto flex w-full shrink-0 flex-col items-center px-4">
         <div className="anim-rise chip w-full rounded-2xl px-3.5 py-2" style={{ animationDelay: "150ms" }}>
           <div className="mb-1.5 flex items-baseline justify-between gap-2 text-xs tabular-nums">
             <span className="font-display text-foam">
@@ -470,15 +199,12 @@ export function StartScreen({
           </div>
         </div>
 
-        {/* Primary + secondary + utility actions anchored in natural thumb reach */}
         <div className="anim-rise mt-2.5 flex w-full flex-col gap-2" style={{ animationDelay: "200ms" }}>
           <button
             type="button"
             data-start="true"
             onClick={onContinue}
-            className={`game-btn game-btn-sun btn-shine flex w-full items-center justify-center gap-2 px-5 uppercase ${
-              m.compact ? "min-h-[50px] py-2.5 text-base" : "min-h-[54px] py-3 text-lg"
-            }`}
+            className="game-btn game-btn-sun btn-shine flex min-h-[54px] w-full items-center justify-center gap-2 px-5 py-3 text-lg uppercase"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M6.5 4.6c0-1.1 1.2-1.8 2.2-1.2l11.2 7.4c.9.6.9 1.8 0 2.4L8.7 20.6c-1 .6-2.2-.1-2.2-1.2V4.6Z" />
@@ -518,7 +244,6 @@ export function StartScreen({
             </button>
           </div>
 
-          {/* Utility row with >= 44px touch hitboxes and scannable icons */}
           <div className="grid w-full grid-cols-4 gap-1.5">
             <button
               type="button"
@@ -583,6 +308,7 @@ export function WinOverlay({
   streak,
   milestoneLabel,
   bonusRewardText,
+  nextUnlock,
   onNext,
   onReplay,
   onLevels,
@@ -600,22 +326,31 @@ export function WinOverlay({
   streak: number;
   milestoneLabel?: string;
   bonusRewardText?: string;
+  nextUnlock?: NextUnlockProgress | null;
   onNext: () => void;
   onReplay: () => void;
   onLevels: () => void;
   nextLabel: string;
   levelsLabel?: string;
 }) {
+  const [barReady, setBarReady] = useState(false);
+
   useEffect(() => {
     const ts: number[] = [];
     for (let i = 0; i < stars; i++) {
       ts.push(window.setTimeout(() => sfx.star(i), 380 + i * 240));
     }
-    return () => ts.forEach((t) => window.clearTimeout(t));
+    const barTimer = window.setTimeout(() => setBarReady(true), 180);
+    return () => {
+      ts.forEach((t) => window.clearTimeout(t));
+      window.clearTimeout(barTimer);
+    };
   }, [stars]);
 
+  const displayedPct = nextUnlock ? (barReady ? nextUnlock.pct : nextUnlock.prevPct) : 0;
+
   return (
-    <BottomSheet onClose={onNext} zIndexClass="z-40">
+    <BottomSheet onClose={onNext} zIndexClass="z-40" desktopMaxWidth="540px">
       <div data-modal="win" className="text-center">
         {(stars === 3 || stars === 2) && (
           <div
@@ -637,7 +372,7 @@ export function WinOverlay({
         <div className="font-display text-xs tracking-[0.26em] text-sun uppercase">
           {daily ? `Daily · ${dailyDate ?? "Today"}` : "Sorted!"}
         </div>
-        <h2 className="font-display mt-1.5 text-[clamp(1.5rem,6.4cqw,2.1rem)] leading-tight text-foam">
+        <h2 className="font-display mt-1.5 text-[28px] leading-tight text-foam">
           {daily ? (
             <>
               Streak {streak}
@@ -683,6 +418,51 @@ export function WinOverlay({
           </div>
         </div>
 
+        {nextUnlock && (
+          <div
+            data-win-unlock="true"
+            className={`mt-3 rounded-xl border px-3 py-2.5 text-left ${
+              nextUnlock.justUnlocked
+                ? "border-sun/65 bg-sun/14"
+                : "border-white/12 bg-black/28"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-3 w-3 shrink-0 rounded-full border border-white/50 shadow-sm"
+                  style={{
+                    background: `linear-gradient(135deg, ${nextUnlock.swatch}, ${nextUnlock.accent})`,
+                  }}
+                />
+                <span className="font-display truncate text-xs text-foam">
+                  {nextUnlock.headline}
+                </span>
+              </div>
+              <span
+                className={`shrink-0 text-[11px] font-extrabold tabular-nums ${
+                  nextUnlock.justUnlocked ? "text-sun" : "text-fog/85"
+                }`}
+              >
+                {nextUnlock.counterText}
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-black/45 p-[1px]">
+              <div
+                className="h-full rounded-full transition-[width] duration-700 ease-out"
+                style={{
+                  width: `${Math.max(nextUnlock.justUnlocked ? 100 : 6, displayedPct)}%`,
+                  background: nextUnlock.justUnlocked
+                    ? "linear-gradient(90deg, #ffd23f, #52eb9c)"
+                    : `linear-gradient(90deg, ${nextUnlock.swatch}, ${nextUnlock.accent})`,
+                  boxShadow: `0 0 10px ${nextUnlock.swatch}66`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {bonusRewardText && (
           <div className="mt-3 rounded-xl border border-sun/45 bg-sun/12 px-3 py-2 text-center">
             <div className="font-display text-[10px] tracking-[0.18em] text-sun uppercase">
@@ -696,7 +476,7 @@ export function WinOverlay({
           <button
             type="button"
             onClick={onNext}
-            className="game-btn game-btn-sun btn-shine min-h-[50px] px-6 py-3 text-[clamp(0.95rem,4cqw,1.1rem)] uppercase"
+            className="game-btn game-btn-sun btn-shine min-h-[50px] px-6 py-3 text-base uppercase"
           >
             {nextLabel}
           </button>
@@ -740,10 +520,10 @@ function Rule({ icon, title, children }: { icon: ReactNode; title: string; child
 
 export function HelpOverlay({ rewardedSupported = false, onClose }: { rewardedSupported?: boolean; onClose: () => void }) {
   return (
-    <BottomSheet onClose={onClose} zIndexClass="z-40">
+    <BottomSheet onClose={onClose} zIndexClass="z-40" desktopMaxWidth="640px">
       <div data-modal="help">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-[clamp(1.25rem,5.2cqw,1.6rem)] text-foam">
+          <h2 className="font-display text-2xl text-foam">
             How to <span className="text-sun">play</span>
           </h2>
           <button
@@ -766,9 +546,9 @@ export function HelpOverlay({ rewardedSupported = false, onClose }: { rewardedSu
                 <path d="M14.5 11.5 17 14l-2.5 2.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             }
-            title="Tap, Drag, or Quick-Pour"
+            title="Tap to Lift, Tap to Pour"
           >
-            Tap any bottle to pour right away when there&apos;s one clear target, or tap to lift and pick your destination. You can also drag from bottle to bottle.
+            Tap any bottle to lift and select it, then tap a second bottle to pour. Tap the lifted bottle again to put it back down.
           </Rule>
           <Rule
             icon={
@@ -780,17 +560,6 @@ export function HelpOverlay({ rewardedSupported = false, onClose }: { rewardedSu
             title="Matching & Short Bottles"
           >
             Pour onto the <span className="text-foam">same color</span> or an <span className="text-foam">empty bottle</span>. Shorter, squatter bottles hold 3 units instead of 4.
-          </Rule>
-          <Rule
-            icon={
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <rect x="5" y="10" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="2.1" />
-                <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-              </svg>
-            }
-            title="Sink Bottles"
-          >
-            Dark hazard bottles accept any liquid but can <span className="text-foam">never be lifted</span>. Watch their fill counter and plan ahead.
           </Rule>
           <Rule icon={<StarIcon filled size={20} />} title="Stars & Cosmetics">
             Finish at or under <span className="text-sun">par</span> for 3★. Your earned stars unlock new bottle shapes, liquid styles, and cork stoppers in the <span className="text-foam">Style Studio</span>.
@@ -806,10 +575,10 @@ export function HelpOverlay({ rewardedSupported = false, onClose }: { rewardedSu
           >
             Press <span className="text-foam">1–9 / 0</span> or <span className="text-foam">Arrow keys</span> to pick bottles, <span className="text-foam">Z</span> to Undo, <span className="text-foam">R</span> to Restart, and <span className="text-foam">Esc</span> to close dialogs.
           </Rule>
-          <Rule icon={<PlayAdIcon className="h-5 w-5" />} title="Hints, +1 Bottle & Skip">
+          <Rule icon={<PlayAdIcon className="h-5 w-5" />} title="Undo, Hints, +1 Bottle & Skip">
             {rewardedSupported
-              ? "Earn free Hints, +1 Bottles, and Skips by clearing levels and Daily puzzles—or watch a short rewarded ad whenever you run out."
-              : "Start with 3 Hints, 1 Spare Bottle, and 1 Skip. Earn more on 3★ clears, every 2–5 levels, and Daily puzzle clears!"}
+              ? "Restart is always free with 5 free Undos per level. Start with 2 Hints and 1 +Bottle, earn rare +1 Hint drops on Boss (every 10th) and Daily clears, or watch a short ad for an extra Undo, a Hint, +1 Bottle, or 2 ads to Skip."
+              : "Restart is always free with 5 free Undos per level. Start with 2 Hints and 1 +Bottle, and earn rare +1 Hint drops on Boss (every 10th) and Daily clears!"}
           </Rule>
         </div>
 
@@ -859,7 +628,6 @@ export function SettingsOverlay({
   sound,
   music,
   haptics,
-  quickPour,
   colorBlind,
   reducedMotion,
   hostMuted,
@@ -867,7 +635,6 @@ export function SettingsOverlay({
   onSound,
   onMusic,
   onHaptics,
-  onQuickPour,
   onColorBlind,
   onReducedMotion,
   onReset,
@@ -876,7 +643,6 @@ export function SettingsOverlay({
   sound: boolean;
   music: boolean;
   haptics: boolean;
-  quickPour: boolean;
   colorBlind: boolean;
   reducedMotion: boolean;
   hostMuted: boolean;
@@ -884,7 +650,6 @@ export function SettingsOverlay({
   onSound: () => void;
   onMusic: () => void;
   onHaptics: () => void;
-  onQuickPour: () => void;
   onColorBlind: () => void;
   onReducedMotion: () => void;
   onReset: () => void;
@@ -892,10 +657,10 @@ export function SettingsOverlay({
 }) {
   const [confirming, setConfirming] = useState(false);
   return (
-    <BottomSheet onClose={onClose} zIndexClass="z-40">
+    <BottomSheet onClose={onClose} zIndexClass="z-40" desktopMaxWidth="600px">
       <div data-modal="settings">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-[clamp(1.25rem,5.2cqw,1.6rem)] text-foam">
+          <h2 className="font-display text-2xl text-foam">
             Set<span className="text-sun">tings</span>
           </h2>
           <button
@@ -915,18 +680,17 @@ export function SettingsOverlay({
             on={!hostMuted && sound}
             disabled={hostMuted}
             onClick={onSound}
-            label="Relaxing Sounds"
-            hint={hostMuted ? "Muted by platform" : "Soft water flows, kalimba & singing bowls"}
+            label="Sound Effects (SFX)"
+            hint={hostMuted ? "Muted by platform" : "ASMR glass clinks, rising water pours & chimes"}
           />
           <Toggle
             on={!hostMuted && music}
             disabled={hostMuted}
             onClick={onMusic}
-            label="Zen Ambience"
-            hint={hostMuted ? "Muted by platform" : "Warm, calming nature soundscapes"}
+            label="Ambient Music"
+            hint={hostMuted ? "Muted by platform" : "Ultra-soft C Major kalimba & marimba loop"}
           />
           <Toggle on={haptics} onClick={onHaptics} label="Haptics" hint="Gentle vibration feedback when supported" />
-          <Toggle on={quickPour} onClick={onQuickPour} label="Quick-Pour" hint="One-tap pour when a bottle has 1 clear target" />
           <Toggle on={colorBlind} onClick={onColorBlind} label="Color-Blind Symbols" hint="High-contrast geometric markers on liquids" />
           <Toggle on={reducedMotion} onClick={onReducedMotion} label="Reduced Motion" hint="Disables storm flashes, shake & drift" />
         </div>
@@ -968,8 +732,8 @@ export function SettingsOverlay({
 
         <p className="mt-4 text-center text-[11px] font-semibold leading-relaxed text-fog/60">
           {rewardedSupported
-            ? "Pourfect is 100% free with optional rewarded hints."
-            : "Pourfect is 100% free — every puzzle is solvable with pure logic."}
+            ? "Pourfect: Water Sort is 100% free with optional rewarded hints."
+            : "Pourfect: Water Sort is 100% free — every puzzle is solvable with pure logic."}
         </p>
       </div>
     </BottomSheet>
@@ -985,6 +749,7 @@ export function RewardConfirm({
   tone,
   busy = false,
   localPreview = false,
+  stepProgress,
   onWatch,
   onCancel,
 }: {
@@ -994,19 +759,42 @@ export function RewardConfirm({
   tone: "wave" | "mint" | "coral";
   busy?: boolean;
   localPreview?: boolean;
+  stepProgress?: { current: number; total: number };
   onWatch: () => void;
   onCancel: () => void;
 }) {
   return (
-    <BottomSheet onClose={busy ? () => {} : onCancel} zIndexClass="z-40">
+    <BottomSheet onClose={busy ? () => {} : onCancel} zIndexClass="z-40" desktopMaxWidth="480px">
       <div data-modal="reward-confirm" className="text-center">
-        <h2 className="font-display text-[clamp(1.15rem,4.8cqw,1.4rem)] text-foam">{title}</h2>
+        <h2 className="font-display text-[22px] text-foam">{title}</h2>
+        {stepProgress && (
+          <div className="mt-2.5 flex items-center justify-center gap-2">
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: stepProgress.total }, (_, idx) => {
+                const done = idx < stepProgress.current;
+                return (
+                  <span
+                    key={idx}
+                    className={`h-2.5 w-8 rounded-full border transition-colors ${
+                      done
+                        ? "border-[#7a5200] bg-gradient-to-b from-[#ffe58a] to-[#f5ad16]"
+                        : "border-white/20 bg-black/35"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            <span className="ad-badge rounded-full px-2 py-0.5 text-[10px] font-black tabular-nums">
+              {stepProgress.current}/{stepProgress.total}
+            </span>
+          </div>
+        )}
         <p className="mt-2 text-xs leading-relaxed font-semibold text-fog">{body}</p>
         <button
           type="button"
           disabled={busy}
           onClick={onWatch}
-          className={`game-btn game-btn-${tone} mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 px-6 py-3 text-[clamp(0.9rem,3.8cqw,1rem)] uppercase`}
+          className={`game-btn game-btn-${tone} mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 px-6 py-3 text-[15px] uppercase`}
         >
           <PlayAdIcon className="h-5 w-5" />
           {busy ? "Loading ad…" : localPreview ? `Continue · ${rewardLabel}` : `Watch ad · ${rewardLabel}`}
@@ -1061,7 +849,7 @@ export function Tutorial({
         <div className="anim-drop chip pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1.5">
           <p className="text-[11px] font-extrabold text-foam">
             {step === 0 ? (
-              <>Tap any bottle to <span className="text-sun">pour or lift it</span></>
+              <>Tap any bottle to <span className="text-sun">lift it</span></>
             ) : (
               <>Tap another bottle to <span className="text-mint">pour</span>!</>
             )}
@@ -1078,12 +866,12 @@ export function Tutorial({
     );
   }
   return (
-    <div data-overlay="tutorial" className="pointer-events-none absolute inset-x-0 bottom-[98px] z-30 flex flex-col items-center gap-1.5 px-3">
+    <div data-overlay="tutorial" className="pointer-events-none absolute inset-x-0 bottom-[106px] z-30 flex flex-col items-center gap-1.5 px-3">
       <div className="anim-drop chip pointer-events-auto flex max-w-full items-center gap-2.5 rounded-2xl px-3.5 py-2">
         <HandPointer />
-        <p className="max-w-[200px] text-xs leading-snug font-extrabold text-foam">
+        <p className="max-w-[205px] text-xs leading-snug font-extrabold text-foam">
           {step === 0 ? (
-            <>Tap any bottle to <span className="text-sun">pour right away</span> — or drag to a target!</>
+            <>Tap any bottle to <span className="text-sun">lift it up</span> first!</>
           ) : (
             <>Now tap another bottle to <span className="text-mint">pour</span> — same color or empty!</>
           )}

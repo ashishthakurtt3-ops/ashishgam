@@ -13,6 +13,7 @@ import {
 import type { LevelRecord, ProgressSave } from "../game/saveManager";
 import { chapterStars, totalStarsEarned } from "../game/cosmetics";
 import { themeForChapter } from "../game/themes";
+import { TOP_SAFE_CLEARANCE_PX } from "../utils/viewportLayout";
 import { LockIcon, MiniStars, TierBadgeIcon } from "./Overlays";
 
 type FilterTier = "all" | Exclude<Tier, "tutorial">;
@@ -70,10 +71,10 @@ export default function LevelSelect({ progress, onSelect, onBack }: LevelSelectP
 
   return (
     <div data-screen="campaign" className="anim-fade relative z-10 flex h-full w-full flex-col overflow-hidden">
-      {/* Header (flex-shrink: 0, >= 60px top safe clearance) */}
+      {/* Header locked cleanly at 56px top clearance inside 430x844 */}
       <header
         className="relative z-20 flex w-full shrink-0 flex-col gap-2 px-3 pb-2"
-        style={{ paddingTop: "max(60px, env(safe-area-inset-top))" }}
+        style={{ paddingTop: `${TOP_SAFE_CLEARANCE_PX}px` }}
       >
         <div className="flex items-center gap-2">
           <button
@@ -88,7 +89,7 @@ export default function LevelSelect({ progress, onSelect, onBack }: LevelSelectP
           </button>
 
           <div className="min-w-0 flex-1" style={{ textShadow: "0 1.5px 3px rgba(20,6,30,0.6)" }}>
-            <h1 className="font-display truncate text-[clamp(1.15rem,5.2cqw,1.45rem)] leading-none text-foam">
+            <h1 className="font-display truncate text-[22px] leading-none text-foam">
               Cam<span className="text-sun">paign</span>
             </h1>
             <p className="mt-0.5 truncate text-[11px] font-bold text-foam/85 tabular-nums">
@@ -105,7 +106,7 @@ export default function LevelSelect({ progress, onSelect, onBack }: LevelSelectP
           </button>
         </div>
 
-        {/* Tier filter segmented control (guaranteed fit inside >=360px stage) */}
+        {/* Tier filter segmented control */}
         <div className="chip grid w-full grid-cols-5 gap-1 rounded-xl p-1">
           {FILTERS.map((f) => {
             const active = filter === f.id;
@@ -127,11 +128,8 @@ export default function LevelSelect({ progress, onSelect, onBack }: LevelSelectP
         </div>
       </header>
 
-      {/* Scrollable Body (flex: 1, min-height: 0) */}
-      <div
-        className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-3 pt-1"
-        style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}
-      >
+      {/* Scrollable Body */}
+      <div className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-3 pt-1 pb-4">
         <div className="flex w-full flex-col gap-2.5">
           {visibleChapters.map((ch) => (
             <ChapterCard
@@ -247,7 +245,7 @@ function ChapterCard({
           </div>
         </div>
 
-        <span className="hidden shrink-0 text-[10px] font-bold text-fog/50 tabular-nums sm:inline">
+        <span className="shrink-0 text-[10px] font-bold text-fog/50 tabular-nums">
           {ch.from}–{ch.to}
         </span>
         <svg

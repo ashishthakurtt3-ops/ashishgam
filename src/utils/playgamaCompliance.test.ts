@@ -17,12 +17,14 @@ import {
 } from "./playgamaBridge";
 import {
   _resetSaveCacheForTests,
+  AD_UNDO_REFILL,
   defaultCosmetics,
   defaultDaily,
   defaultPowerups,
   defaultSettings,
   defaultStats,
   flushAll,
+  FREE_UNDOS_PER_LEVEL,
   hydrateSaves,
   loadProgress,
   SAVE_KEY,
@@ -31,30 +33,42 @@ import {
 } from "../game/saveManager";
 import {
   _resetAdManagerForTests,
+  advanceSkipAdProgress,
+  computeUndoButtonState,
   isAdInProgress,
   isRewardedAvailable,
   isRewardedDisabledByHost,
+  isRewardedLocalPreview,
   maybeShowInterstitial,
   maybeShowVictoryInterstitial,
+  resolveUndoAfterAdReward,
   showRewardedAd,
+  SKIP_ADS_REQUIRED,
 } from "../game/adManager";
 import { computeHint } from "../game/hintManager";
 import {
   _resetAudioForTests,
+  BIOME_AMBIENCE_SPECS,
   isEffectivelyMuted,
   isHostAudioMuted,
   setAmbienceEnabled,
   setAudioMuted,
   setPlatformAudioEnabled,
   setVisibilityAudioPaused,
+  sfx,
 } from "../game/audio";
 import {
   computePlayfieldMetrics,
-  computeStageWidth,
+  computeStageScale,
   computeStartScreenMetrics,
+  GAMEPLAY_DOCK_HEIGHT_PX,
+  LOGICAL_STAGE_HEIGHT,
+  LOGICAL_STAGE_WIDTH,
   rowsForBottleCount,
   TOP_SAFE_CLEARANCE_PX,
 } from "./viewportLayout";
+import { DAILY_THEME, THEMES } from "../game/themes";
+import { resolveBottleTap } from "../game/tapLogic";
 import {
   BOTTLE_SHAPES,
   chapterStars,
@@ -63,13 +77,16 @@ import {
   totalStarsEarned,
 } from "../game/cosmetics";
 import {
+  applyDailyFirstClearReward,
   buildCurrentMonthCalendar,
   buildDailyShareText,
+  DAILY_FIRST_CLEAR_REWARD,
   dateDiffDays,
 } from "../game/dailyManager";
 import { generateLevelDef } from "../game/levelGenerator";
 import { solveDeal } from "../game/solver";
 import {
+  careerClearRewardForLevel,
   formatMilestoneReward,
   milestoneForLevel,
   tierForLevel,
@@ -78,6 +95,7 @@ import {
 type Listener = (...args: unknown[]) => void;
 
 function createMockBridge(opts?: {
+  platformId?: string;
   isAudioEnabled?: boolean;
   visibilityState?: string;
   isRewardedSupported?: boolean;
@@ -100,7 +118,7 @@ function createMockBridge(opts?: {
   const bridge: PlaygamaBridge = {
     initialize: async () => {},
     platform: {
-      id: "youtube",
+      id: opts?.platformId ?? "youtube",
       language: "en",
       isAudioEnabled: opts?.isAudioEnabled ?? true,
       sendMessage: (msg: string) => {
@@ -408,8 +426,12 @@ test("host-enforced mute cannot be overridden by in-game sound or music toggles"
   assert.equal(isEffectivelyMuted(), false);
 });
 
-test("viewportLayout adapts cleanly across all 9 aspect ratios (9:32 to 32:9) with >= 56px top clearance", () => {
+test("Fixed-Resolution Uniform Scaling (430x844) fits cleanly across all 9 aspect ratios (9:32 to 32:9) with >= 56px top clearance", () => {
+  assert.equal(LOGICAL_STAGE_WIDTH, 430);
+  assert.equal(LOGICAL_STAGE_HEIGHT, 844);
   assert.ok(TOP_SAFE_CLEARANCE_PX >= 56, "Top safe clearance must be >= 56px for YouTube Playables");
+  assert.equal(GAMEPLAY_DOCK_HEIGHT_PX, 88);
+
   const viewports: Array<[string, number, number]> = [
     ["9:32", 270, 960],
     ["9:21", 360, 840],
@@ -423,20 +445,24 @@ test("viewportLayout adapts cleanly across all 9 aspect ratios (9:32 to 32:9) wi
   ];
 
   for (const [label, vw, vh] of viewports) {
-    for (const bottles of [4, 7, 11, 14]) {
-      const m = computePlayfieldMetrics(vw, vh, bottles);
-      assert.equal(
-        m.rows.reduce((a, b) => a + b, 0),
-        bottles,
-        `${label} (${bottles} bottles): row sum must match bottleCount`,
-      );
-      assert.ok(m.bottleWidthPx >= 24 && m.bottleWidthPx <= 104, `${label}: bottle width in bounds`);
-      assert.ok(m.stageMaxWidth <= vw, `${label}: stage width must never overflow viewport`);
-      assert.ok(m.headerHeightPx >= TOP_SAFE_CLEARANCE_PX + 40, `${label}: header includes top safe clearance`);
-    }
-    const s = computeStartScreenMetrics(vw, vh);
-    assert.ok(s.stageMaxWidth <= vw, `${label}: start screen width fits viewport`);
-    assert.ok(s.sceneHeightPx >= 64, `${label}: start screen scene height positive`);
+    const scale = computeStageScale(vw, vh);
+    assert.ok(scale > 0, `${label}: positive scale`);
+    assert.ok(LOGICAL_STAGE_WIDTH * scale <= vw + 0.01, `${label}: scaled width fits viewport`);
+    assert.ok(LOGICAL_STAGE_HEIGHT * scale <= vh + 0.01, `${label}: scaled height fits viewport`);
+    const s = computeStartScreenMetrics();
+    assert.equal(s.sceneHeightPx, 210, `${label}: StartScreen diorama locked inside 430x844`);
+  }
+
+  for (const bottles of [4, 7, 11, 14]) {
+    const m = computePlayfieldMetrics(bottles);
+    assert.equal(
+      m.rows.reduce((a, b) => a + b, 0),
+      bottles,
+      `(${bottles} bottles): row sum must match bottleCount`,
+    );
+    assert.ok(m.bottleWidthPx >= 28 && m.bottleWidthPx <= 86, `bottle width in logical bounds`);
+    assert.ok(m.headerHeightPx >= TOP_SAFE_CLEARANCE_PX + 40, `header includes top safe clearance`);
+    assert.equal(m.actionBarHeightPx, 88, `gameplay bottom dock fixed at 88px`);
   }
 });
 
@@ -463,7 +489,7 @@ test("cosmetics unlock thresholds, star math, and player summary achievements", 
   const summary = computePlayerSummary(
     progress,
     { ...defaultDaily(), streak: 4, longestStreak: 7 },
-    { totalPours: 120, bottlesCompleted: 42, fastestClearMs: 14500, sinkLevelsCleared: 2 },
+    { totalPours: 120, bottlesCompleted: 42, fastestClearMs: 14500 },
   );
   assert.equal(summary.totalStars, 115);
   assert.equal(summary.chaptersCompleted, 1);
@@ -475,7 +501,7 @@ test("cosmetics unlock thresholds, star math, and player summary achievements", 
   assert.ok(unlockedIds.has("star_collector"));
   assert.ok(unlockedIds.has("daily_flame"));
   assert.ok(unlockedIds.has("pour_veteran"));
-  assert.ok(unlockedIds.has("sink_tamer"));
+  assert.ok(unlockedIds.has("bottle_master"));
   assert.ok(unlockedIds.has("chapter_master"));
 });
 
@@ -532,30 +558,30 @@ test("Sawtooth Wave difficulty curve preserves exact original category counts wh
   assert.equal(tierForLevel(1005), "god");
   assert.equal(tierForLevel(1500), "god");
 
-  // Milestone metadata & rewards
+  // Milestone metadata & rare free drop rules (every 10th Boss level awards +1 Hint only)
   assert.equal(milestoneForLevel(4), null);
   const m5 = milestoneForLevel(5);
   assert.equal(m5?.kind, "challenge");
-  assert.equal(formatMilestoneReward(m5!.reward), "+1 Hint");
+  assert.equal(formatMilestoneReward(m5!.reward), "");
 
   const m10 = milestoneForLevel(10);
   assert.equal(m10?.kind, "boss");
-  assert.equal(formatMilestoneReward(m10!.reward), "+1 Hint · +1 Bottle");
+  assert.equal(formatMilestoneReward(m10!.reward), "+1 Hint");
 
   const m50 = milestoneForLevel(50);
   assert.equal(m50?.kind, "finale");
-  assert.equal(formatMilestoneReward(m50!.reward), "+2 Hints · +1 Bottle · +1 Skip");
+  assert.equal(formatMilestoneReward(m50!.reward), "+1 Hint");
 
-  // Mobile-first Quick-Pour enabled by default
-  assert.equal(defaultSettings().quickPour, true);
+  // Strict 2-tap water-sort mechanics: auto-pour / Quick-Pour disabled by default
+  assert.equal(defaultSettings().quickPour, false);
 });
 
-test("generated levels across Sawtooth Wave tiers and Bosses are solvable within par", async () => {
-  for (const id of [1, 4, 5, 10, 50, 155]) {
+test("generated levels across Sawtooth Wave tiers and Bosses are solvable within exact proven par", async () => {
+  for (const id of [1, 4, 5, 10, 20, 30, 50, 155, 500, 1500]) {
     const def = await generateLevelDef(id);
     assert.ok(def.par >= 1, `Level ${id} has valid par`);
-    const res = await solveDeal(def.deal, { budget: 35000, deadlineMs: 3000 });
-    assert.ok(res.par >= 1 || res.par === -2, `Level ${id} must be solvable (got ${res.par})`);
+    const res = await solveDeal(def.deal, { budget: 250000, deadlineMs: Number.POSITIVE_INFINITY });
+    assert.equal(res.par, def.par, `Level ${id} displayed par (${def.par}) must equal exact shortest solution (${res.par})`);
   }
 });
 
@@ -665,16 +691,16 @@ test("computeHint returns strictly legal move on playable board and null when no
   assert.notEqual(h!.from, h!.to);
   const src = def.deal[h!.from];
   const dst = def.deal[h!.to];
-  assert.ok(src.units.length > 0 && !src.sink);
+  assert.ok(src.units.length > 0);
   assert.ok(dst.units.length < dst.capacity);
-  if (!dst.sink && dst.units.length > 0) {
+  if (dst.units.length > 0) {
     assert.equal(dst.units[dst.units.length - 1], src.units[src.units.length - 1]);
   }
 
   // Dead-end board with no legal pours returns null
   const stuck = [
-    { id: 0, capacity: 4, units: [0, 1, 0, 1], sink: false },
-    { id: 1, capacity: 4, units: [1, 0, 1, 0], sink: false },
+    { id: 0, capacity: 4, units: [0, 1, 0, 1] },
+    { id: 1, capacity: 4, units: [1, 0, 1, 0] },
   ];
   assert.equal(await computeHint(stuck), null);
 });
@@ -695,18 +721,18 @@ test("saveManager never touches localStorage even synchronously BEFORE initPlayg
   assert.equal(env.getLocalWrites(), 0, "Must never write localStorage when window.bridge is present");
 });
 
-test("computePlayfieldMetrics uses ResizeObserver measured bounds cleanly at 14 bottles on 360x640 without clipping", () => {
-  const m = computePlayfieldMetrics(360, 640, 14, { width: 360, height: 420 });
+test("computePlayfieldMetrics fits 14 bottles inside 430x844 logical playfield without clipping", () => {
+  const m = computePlayfieldMetrics(14, { width: 430, height: 656 });
   const maxCols = Math.max(...m.rows);
   const totalWidth = maxCols * m.bottleWidthPx + (maxCols - 1) * m.gapXPx;
   const totalHeight = m.rows.length * (m.bottleWidthPx * 2.4) + (m.rows.length - 1) * m.gapYPx;
 
   assert.equal(m.rows.reduce((a, b) => a + b, 0), 14);
-  assert.ok(totalWidth <= 360, `Measured bottle grid width (${totalWidth}px) must fit inside 360px`);
-  assert.ok(totalHeight <= 420, `Measured bottle grid height (${totalHeight}px) must fit inside 420px`);
+  assert.ok(totalWidth <= 430, `Measured bottle grid width (${totalWidth}px) must fit inside 430px`);
+  assert.ok(totalHeight <= 656, `Measured bottle grid height (${totalHeight}px) must fit inside 656px`);
 });
 
-test("deterministic bottle-count row rule and global 9:16 stage lock hold identically across all devices", () => {
+test("deterministic bottle-count row rule holds cleanly on fixed 430x844 stage", () => {
   assert.deepEqual(rowsForBottleCount(4), [4]);
   assert.deepEqual(rowsForBottleCount(5), [5]);
   assert.deepEqual(rowsForBottleCount(6), [3, 3]);
@@ -714,21 +740,187 @@ test("deterministic bottle-count row rule and global 9:16 stage lock hold identi
   assert.deepEqual(rowsForBottleCount(10), [5, 5]);
   assert.deepEqual(rowsForBottleCount(14), [5, 5, 4]);
 
-  const devices: Array<[number, number, number]> = [
-    [360, 640, 360],
-    [390, 844, 390],
-    [768, 1024, 576],
-    [1280, 720, 405],
-    [1920, 1080, 607],
-  ];
-  for (const [vw, vh, expectedStageW] of devices) {
-    assert.equal(computeStageWidth(vw, vh), expectedStageW);
-    for (const count of [4, 6, 9, 12, 14]) {
-      const m = computePlayfieldMetrics(vw, vh, count);
-      assert.deepEqual(m.rows, rowsForBottleCount(count), `${vw}x${vh} must never flip row counts`);
-      assert.equal(m.stageMaxWidth, expectedStageW);
-    }
+  for (const count of [4, 6, 9, 12, 14]) {
+    const m = computePlayfieldMetrics(count);
+    assert.deepEqual(m.rows, rowsForBottleCount(count), `row count must match deterministic rule for ${count} bottles`);
+    assert.equal(m.headerHeightPx, 100);
+    assert.equal(m.actionBarHeightPx, 88);
   }
 });
+
+test("strict 2-tap water-sort mechanics: Tap 1 only selects, Tap 2 pours or switches/deselects with zero auto-pour", () => {
+  // Board where bottle 0 has ONLY ONE obvious matching target (bottle 1) — must STILL never auto-pour on Tap 1
+  const deal = [
+    { id: 0, capacity: 4, units: [0, 1] },
+    { id: 1, capacity: 4, units: [1, 1] },
+    { id: 2, capacity: 4, units: [2, 2, 2, 2] },
+    { id: 3, capacity: 4, units: [] },
+  ];
+
+  // Tap 1 on non-empty bottle -> ONLY select, NEVER pour
+  assert.deepEqual(resolveBottleTap(deal, null, 0), { kind: "select", nextSelected: 0 });
+  assert.deepEqual(resolveBottleTap(deal, null, 1), { kind: "select", nextSelected: 1 });
+
+  // Tap 1 on empty bottle -> stays unselected
+  assert.deepEqual(resolveBottleTap(deal, null, 3), { kind: "empty_tap", nextSelected: null });
+
+  // Tap 2 on same bottle -> deselect
+  assert.deepEqual(resolveBottleTap(deal, 0, 0), { kind: "deselect", nextSelected: null });
+
+  // Tap 2 on legal matching color / empty bottle -> pour strictly from selected to tapped
+  assert.deepEqual(resolveBottleTap(deal, 0, 1), { kind: "pour", from: 0, to: 1, nextSelected: null });
+  assert.deepEqual(resolveBottleTap(deal, 0, 3), { kind: "pour", from: 0, to: 3, nextSelected: null });
+
+  // Tap 2 on invalid non-empty bottle -> switches selection to tapped bottle (never redirects to bottle 1 or 3)
+  assert.deepEqual(resolveBottleTap(deal, 0, 2), { kind: "invalid_switch", nextSelected: 2 });
+});
+
+test("balanced power-up economy: Starter Pack, rare Boss/Daily drops, 5-Undo cap & refill, and strict 2-Ad Skip", async () => {
+  // 1. One-Time Starter Pack: 2 Hints, 1 +Bottle, 0 Skips
+  assert.deepEqual(defaultPowerups(), { hints: 2, bottles: 1, skips: 0 });
+  assert.equal(FREE_UNDOS_PER_LEVEL, 5);
+  assert.equal(AD_UNDO_REFILL, 1);
+  assert.equal(SKIP_ADS_REQUIRED, 2);
+
+  // 2. Rare free drops ONLY on Boss levels (every 10th) and Daily first-time clears (+1 Hint only)
+  assert.equal(careerClearRewardForLevel(1), null);
+  assert.equal(careerClearRewardForLevel(2), null);
+  assert.equal(careerClearRewardForLevel(5), null);
+  assert.equal(careerClearRewardForLevel(9), null);
+  assert.deepEqual(careerClearRewardForLevel(10), { hints: 1, bottles: 0, skips: 0 });
+  assert.deepEqual(careerClearRewardForLevel(20), { hints: 1, bottles: 0, skips: 0 });
+  assert.deepEqual(careerClearRewardForLevel(50), { hints: 1, bottles: 0, skips: 0 });
+
+  assert.deepEqual(DAILY_FIRST_CLEAR_REWARD, { hints: 1, bottles: 0, skips: 0 });
+  const dailyRewarded = applyDailyFirstClearReward({ hints: 2, bottles: 1, skips: 0 });
+  assert.deepEqual(dailyRewarded.next, { hints: 3, bottles: 1, skips: 0 });
+  assert.equal(dailyRewarded.rewardText, "+1 Hint");
+
+  // 3. Undo button state & rewarded refill (5 -> 1 -> AD, refill grants +5 and executes 1 undo leaving 4)
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 0, undosRemaining: 5, busy: false, winOpen: false, isAdShowing: false, rewardedDisabledByHost: false }),
+    { disabled: true, count: undefined, showAdBadge: false },
+  );
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 0, undosRemaining: 0, busy: false, winOpen: false, isAdShowing: false, rewardedDisabledByHost: false }),
+    { disabled: true, count: undefined, showAdBadge: false },
+  );
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 3, undosRemaining: 5, busy: false, winOpen: false, isAdShowing: false, rewardedDisabledByHost: false }),
+    { disabled: false, count: 5, showAdBadge: false },
+  );
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 2, undosRemaining: 0, busy: false, winOpen: false, isAdShowing: false, rewardedDisabledByHost: false }),
+    { disabled: false, count: undefined, showAdBadge: true },
+  );
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 2, undosRemaining: 0, busy: false, winOpen: false, isAdShowing: true, rewardedDisabledByHost: false }),
+    { disabled: true, count: undefined, showAdBadge: true },
+  );
+  assert.deepEqual(
+    computeUndoButtonState({ historyLength: 2, undosRemaining: 0, busy: false, winOpen: false, isAdShowing: false, rewardedDisabledByHost: true }),
+    { disabled: true, count: undefined, showAdBadge: false },
+  );
+  assert.deepEqual(resolveUndoAfterAdReward(0, true), { nextUndos: 0, shouldExecuteUndo: true });
+  assert.deepEqual(resolveUndoAfterAdReward(0, false), { nextUndos: 1, shouldExecuteUndo: false });
+
+  // 4. Strict 2-Ad Skip state machine (0/2 -> 1/2 -> skip & reset to 0)
+  const step1 = advanceSkipAdProgress(0);
+  assert.equal(step1.nextProgress, 1);
+  assert.equal(step1.shouldSkip, false);
+  assert.equal(step1.toastMessage, "1/2 Ads watched — watch 1 more to skip");
+
+  const step2 = advanceSkipAdProgress(1);
+  assert.equal(step2.nextProgress, 0);
+  assert.equal(step2.shouldSkip, true);
+
+  // 5. Mock bridge platform stays testable in local preview even if mock reports isRewardedSupported: false
+  _resetBridgeForTests();
+  _resetAdManagerForTests();
+  _resetAudioForTests();
+  const mockLocal = createMockBridge({ platformId: "mock", isRewardedSupported: false });
+  installGlobalWindow(mockLocal.bridge);
+  await initPlaygamaBridge();
+  assert.equal(isRewardedDisabledByHost(), false);
+  assert.equal(isRewardedLocalPreview(), true);
+
+  // 6. Real host rewarded ad flow for 'undo' pauses audio on opened, grants once on rewarded, resumes on closed
+  _resetBridgeForTests();
+  _resetAdManagerForTests();
+  _resetAudioForTests();
+  const realHost = createMockBridge({ platformId: "youtube", isRewardedSupported: true });
+  installGlobalWindow(realHost.bridge);
+  await initPlaygamaBridge();
+  assert.equal(isRewardedDisabledByHost(), false);
+  assert.equal(isRewardedLocalPreview(), false);
+
+  let undoRewards = 0;
+  const p = showRewardedAd("undo", {
+    onReward: () => {
+      undoRewards++;
+    },
+  });
+  realHost.emitRewarded("opened");
+  assert.equal(isEffectivelyMuted(), true);
+  realHost.emitRewarded("rewarded");
+  realHost.emitRewarded("rewarded");
+  assert.equal(undoRewards, 1);
+  realHost.emitRewarded("closed");
+  assert.equal(await p, "rewarded");
+  assert.equal(isEffectivelyMuted(), false);
+});
+
+test("all 31 chapter & daily themes define valid horizon art and ground extension colors", () => {
+  const allThemes = [...THEMES, DAILY_THEME];
+  assert.equal(allThemes.length, 31);
+  for (const t of allThemes) {
+    assert.ok(t.scene.horizon.length > 0, `Theme ${t.name} must have horizon`);
+    assert.ok(t.scene.horizonA.startsWith("#"), `Theme ${t.name} must define mid-hill color`);
+    assert.ok(t.scene.horizonB.startsWith("#"), `Theme ${t.name} must define solid ground extension color`);
+  }
+
+  // Verify exact uniform scale values on target device viewports
+  assert.ok(Math.abs(computeStageScale(360, 640) - 640 / 844) < 1e-6);
+  assert.ok(Math.abs(computeStageScale(390, 844) - 390 / 430) < 1e-6);
+  assert.ok(Math.abs(computeStageScale(768, 1024) - 1024 / 844) < 1e-6);
+  assert.ok(Math.abs(computeStageScale(1280, 720) - 720 / 844) < 1e-6);
+  assert.ok(Math.abs(computeStageScale(1920, 1080) - 1080 / 844) < 1e-6);
+});
+
+test("all biome soundscapes have zero continuous humming drones and stay strictly within relaxing acoustic bounds", () => {
+  const biomes = Object.entries(BIOME_AMBIENCE_SPECS);
+  assert.equal(biomes.length, 4);
+  for (const [name, spec] of biomes) {
+    assert.equal(spec.hasContinuousDrone, false, `Biome ${name} must never spawn a continuous humming drone`);
+    assert.ok(spec.intervalMs >= 4500, `Biome ${name} must leave peaceful silence between chimes`);
+    assert.ok(spec.attackSec >= 0.05, `Biome ${name} must use a soft non-startling attack`);
+    assert.ok(spec.peakGain <= 0.015, `Biome ${name} must remain whisper-soft`);
+    assert.ok(spec.notes.length >= 4, `Biome ${name} must define a peaceful pentatonic palette`);
+    for (const freq of spec.notes) {
+      assert.ok(freq >= 190 && freq <= 660, `Biome ${name} note ${freq}Hz must stay in warm acoustic range (no sub-bass rumble or piercing highs)`);
+    }
+  }
+  // Ensure every SFX method is safe to invoke cleanly
+  _resetAudioForTests();
+  assert.doesNotThrow(() => {
+    sfx.ui();
+    sfx.lift();
+    sfx.drop();
+    sfx.pourStart();
+    sfx.glug(0.5, 1);
+    sfx.sinkDrain();
+    sfx.bottleComplete(0);
+    sfx.splash();
+    sfx.bubble();
+    sfx.invalid();
+    sfx.locked();
+    sfx.star(0);
+    sfx.powerup();
+    sfx.bossIntro(false);
+    sfx.bossIntro(true);
+    sfx.win();
+  });
+});
+
 
 

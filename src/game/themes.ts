@@ -143,7 +143,7 @@ export const THEMES: ChapterTheme[] = [
     scene: {
       celestial: "sun", celestialColor: "#ffd23f",
       beams: { color: "rgba(255,214,140,0.2)" },
-      clouds: { color: W, shade: "#ffdcb0", opacity: 0.95, count: 3 },
+      clouds: { color: W, shade: "#c6e2fa", opacity: 0.96, count: 3 },
       horizon: "hills", horizonA: "#ff9ec7", horizonAHi: "#ffc2dd", horizonB: "#7fd6a4", horizonBHi: "#a9e7c3",
       gumdrops: [
         { c: "#ffd23f", d: "#c99a00" }, { c: "#7ee0f0", d: "#2ba3bd" }, { c: "#a4e63d", d: "#6aa312" },
@@ -161,7 +161,7 @@ export const THEMES: ChapterTheme[] = [
     scene: {
       celestial: "sun", celestialColor: "#ffe58a",
       beams: { color: "rgba(255,232,170,0.16)" },
-      clouds: { color: W, shade: "#ffdcb0", opacity: 0.9, count: 3 },
+      clouds: { color: W, shade: "#c4e3fa", opacity: 0.92, count: 3 },
       horizon: "waves", horizonA: "#4fd0e0", horizonAHi: "#a9eff7", horizonB: "#2bb3c9", horizonBHi: "#7fe0ec",
       deco: "gulls", decoColor: "#0c4552",
       particles: { palette: ["#bdeef7", "#ffe58a", "#7fe0ec", "#ffffff"], kind: "sprinkle" },
@@ -175,7 +175,7 @@ export const THEMES: ChapterTheme[] = [
     scene: {
       celestial: "sunLow", celestialColor: "#ffd98a",
       beams: { color: "rgba(255,222,150,0.15)" },
-      clouds: { color: W, shade: "#ffd9a8", opacity: 0.85, count: 2 },
+      clouds: { color: W, shade: "#c2e6f5", opacity: 0.9, count: 2 },
       horizon: "waves", horizonA: "#45c9b4", horizonAHi: "#a3ecdd", horizonB: "#23a48e", horizonBHi: "#6fd6c2",
       deco: "gulls", decoColor: "#0b4a40",
       particles: { palette: ["#c9f2ea", "#ffe58a", "#8fe0cd", "#ffffff"], kind: "dot" },

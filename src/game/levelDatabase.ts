@@ -14,14 +14,13 @@ import { tierForLevel } from "./difficulty";
 import type { Deal } from "./types";
 import { hasBridgeEnvironment } from "../utils/playgamaBridge";
 
-// v9: Exact-count Sawtooth Wave (3T / 147M / 350H / 500S / 500G = 1,500).
-const CACHE_KEY = "pourfect.lvlcache.v9";
+// v11: Pure classic Water Sort exact-optimal A* manifest (zero Sink bottles, 100% 3★ achievable across Lv 1..1500).
+const CACHE_KEY = "pourfect.lvlcache.v11";
 const CACHE_LIMIT = 520;
 
 interface CachedLevel {
   u: string[];
   c: number[];
-  s: number[];
   par: number;
   score: number;
   fam: string;
@@ -29,7 +28,6 @@ interface CachedLevel {
   st: [number, number, number, number, number, number];
   cols: number;
   emp: number;
-  snk: number;
   sml: number;
 }
 
@@ -91,7 +89,6 @@ function serialize(def: LevelDef): CachedLevel {
   return {
     u: def.deal.map((b) => b.units.join("")),
     c: def.deal.map((b) => b.capacity),
-    s: def.deal.map((b) => (b.sink ? 1 : 0)),
     par: def.par,
     score: def.score,
     fam: def.family,
@@ -106,7 +103,6 @@ function serialize(def: LevelDef): CachedLevel {
     ],
     cols: def.colors,
     emp: def.empties,
-    snk: def.sinks,
     sml: def.smalls,
   };
 }
@@ -116,7 +112,6 @@ function deserialize(id: number, c: CachedLevel): LevelDef {
     id: i,
     capacity: c.c[i],
     units: units === "" ? [] : units.split("").map(Number),
-    sink: c.s[i] === 1,
   }));
   return {
     id,
@@ -137,7 +132,6 @@ function deserialize(id: number, c: CachedLevel): LevelDef {
     fingerprint: c.fp,
     colors: c.cols,
     empties: c.emp,
-    sinks: c.snk,
     smalls: c.sml,
   };
 }

@@ -49,7 +49,7 @@ body {
   -webkit-user-select: none;
 }
 
-/* Full-bleed scenic background layer (sky, clouds, hills, chapter art) */
+/* Full-bleed ambient sky + horizon backdrop (never shows black bars on wide or tall screens) */
 .scenic-backdrop {
   position: fixed;
   inset: 0;
@@ -60,17 +60,64 @@ body {
   z-index: 0;
 }
 
-/* Single authoritative centered 9:16 interactive stage — zero UI can escape */
-.game-stage {
-  width: min(100vw, calc(100dvh * 0.5625));
+/* Centered viewport wrapper hosting the uniformly scaled 430x844 logical game stage */
+.stage-viewport-wrap {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
   height: 100dvh;
-  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 1;
+}
+
+/* Single fixed 430x844 logical game stage uniformly scaled via transform: scale(...) — zero box/clipping */
+.game-stage {
+  width: 430px;
+  height: 844px;
+  flex-shrink: 0;
   position: relative;
-  z-index: 10;
+  overflow: visible;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  container-type: inline-size;
+  transform-origin: center center;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* BottomSheet centered inside the 430x844 logical stage with seamless full-viewport dim scrim */
+.bs-backdrop {
+  align-items: flex-end;
+  padding: 56px 10px 14px;
+}
+
+.bs-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: -2400px;
+  background: rgba(13, 4, 20, 0.72);
+  z-index: 0;
+}
+
+.bs-sheet {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 410px;
+  max-height: 774px;
+  border-radius: 26px;
+}
+
+.bs-handle {
+  display: flex;
+}
+
+.bs-body {
+  padding: 6px 16px 16px;
 }
 
 button {
@@ -144,11 +191,6 @@ button:focus-visible,
   35% { transform: scale(1.09, 0.94); }
   70% { transform: scale(0.97, 1.04); }
   100% { transform: scale(1); }
-}
-
-@keyframes sink-swirl {
-  0% { transform: rotate(0deg) scale(1.15); opacity: 0.95; }
-  100% { transform: rotate(360deg) scale(0.2); opacity: 0; }
 }
 
 @keyframes gulp {
@@ -226,14 +268,14 @@ button:focus-visible,
 }
 
 @keyframes cloud-drift {
-  from { transform: translateX(-30vw); }
-  to { transform: translateX(115vw); }
+  from { transform: translateX(-240px); }
+  to { transform: translateX(calc(100vw + 80px)); }
 }
 
 @keyframes balloon-rise {
-  0% { transform: translateY(108vh) translateX(0); }
-  45% { transform: translateY(45vh) translateX(14px); }
-  100% { transform: translateY(-28vh) translateX(-8px); }
+  0% { transform: translateY(105vh) translateX(0); }
+  45% { transform: translateY(42vh) translateX(16px); }
+  100% { transform: translateY(-240px) translateX(-10px); }
 }
 
 @keyframes beam-sway {
@@ -289,13 +331,13 @@ button:focus-visible,
 }
 
 @keyframes fish-swim-r {
-  from { transform: translateX(-12vw); }
-  to { transform: translateX(112vw); }
+  from { transform: translateX(-80px); }
+  to { transform: translateX(calc(100vw + 80px)); }
 }
 
 @keyframes fish-swim-l {
-  from { transform: translateX(112vw); }
-  to { transform: translateX(-12vw); }
+  from { transform: translateX(calc(100vw + 80px)); }
+  to { transform: translateX(-80px); }
 }
 
 @keyframes gull-bob {
@@ -384,7 +426,7 @@ button:focus-visible,
   0% { transform: translateY(0) translateX(0); opacity: 0; }
   15% { opacity: 0.42; }
   50% { transform: translateY(-42vh) translateX(6px); opacity: 0.36; }
-  100% { transform: translateY(-84vh) translateX(-5px); opacity: 0; }
+  100% { transform: translateY(-88vh) translateX(-5px); opacity: 0; }
 }
 
 @keyframes flora-sway {
@@ -410,7 +452,6 @@ button:focus-visible,
 .anim-celebrate { animation: celebrate 0.85s cubic-bezier(0.22, 1.2, 0.36, 1); }
 .anim-cork { animation: cork-drop 0.42s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
 .anim-lock-pop { animation: bottle-lock-pop 0.45s cubic-bezier(0.22, 1.3, 0.36, 1); }
-.anim-sink-swirl { animation: sink-swirl 0.55s ease-in forwards; transform-origin: 50px 140px; }
 .anim-gulp { animation: gulp 0.28s ease-out; }
 .anim-rise { animation: rise-in 0.42s cubic-bezier(0.22, 1.2, 0.36, 1) both; }
 .anim-drop { animation: drop-in 0.36s cubic-bezier(0.22, 1.2, 0.36, 1) both; }
@@ -442,6 +483,144 @@ button:focus-visible,
 .flora-sway { animation: flora-sway 4.4s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
 .water-glint { animation: water-glint 4.2s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
 .boot-aura { animation: boot-aura 2.2s ease-in-out infinite; }
+
+/* Live StartHeroArtwork motion layers (preserves exact painted design while bringing liquids, sparkles, clouds & glass to life) */
+@keyframes hero-live-flow {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -144; }
+}
+@keyframes hero-live-ripple-out {
+  0% { transform: scale(0.45); opacity: 0; }
+  22% { opacity: 0.88; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+@keyframes hero-live-crown-pulse {
+  0%, 100% { transform: scale(0.92, 0.88); opacity: 0.52; }
+  50% { transform: scale(1.09, 1.12); opacity: 0.92; }
+}
+@keyframes hero-live-drop-l {
+  0% { transform: translate(0px, 0px) scale(0.5); opacity: 0; }
+  20% { opacity: 0.95; }
+  55% { transform: translate(-11px, -15px) scale(1); opacity: 0.9; }
+  100% { transform: translate(-17px, 2px) scale(0.45); opacity: 0; }
+}
+@keyframes hero-live-drop-r {
+  0% { transform: translate(0px, 0px) scale(0.5); opacity: 0; }
+  20% { opacity: 0.95; }
+  55% { transform: translate(11px, -16px) scale(1); opacity: 0.9; }
+  100% { transform: translate(18px, 2px) scale(0.45); opacity: 0; }
+}
+@keyframes hero-live-drop-up {
+  0% { transform: translate(0px, 0px) scale(0.45); opacity: 0; }
+  24% { opacity: 0.95; }
+  60% { transform: translate(2px, -19px) scale(1.05); opacity: 0.85; }
+  100% { transform: translate(5px, -3px) scale(0.4); opacity: 0; }
+}
+@keyframes hero-live-bubble-rise {
+  0% { transform: translate(0px, 0px) scale(0.65); opacity: 0; }
+  14% { opacity: 0.88; }
+  52% { transform: translate(2.6px, -32px) scale(0.95); opacity: 0.78; }
+  84% { transform: translate(-2px, -58px) scale(1.08); opacity: 0.55; }
+  100% { transform: translate(1px, -70px) scale(0.4); opacity: 0; }
+}
+@keyframes hero-live-bubble-short {
+  0% { transform: translate(0px, 0px) scale(0.65); opacity: 0; }
+  18% { opacity: 0.85; }
+  58% { transform: translate(-2.2px, -22px) scale(0.96); opacity: 0.72; }
+  100% { transform: translate(1.8px, -42px) scale(0.4); opacity: 0; }
+}
+@keyframes hero-live-star-twinkle {
+  0%, 100% { transform: scale(0.76) rotate(-7deg); opacity: 0.14; }
+  48% { transform: scale(1.22) rotate(9deg); opacity: 0.88; }
+  62% { transform: scale(1.02) rotate(4deg); opacity: 0.58; }
+}
+@keyframes hero-live-cloud-a {
+  0%, 100% { transform: translate3d(0px, 0px, 0); }
+  50% { transform: translate3d(7px, -2px, 0); }
+}
+@keyframes hero-live-cloud-b {
+  0%, 100% { transform: translate3d(0px, 0px, 0); }
+  50% { transform: translate3d(-7px, 2.5px, 0); }
+}
+@keyframes hero-live-cloud-top {
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(5px); }
+}
+@keyframes hero-live-shelf-sweep {
+  0%, 58% { transform: translateX(-160px); opacity: 0; }
+  68% { opacity: 0.72; }
+  92% { opacity: 0.55; }
+  100% { transform: translateX(460px); opacity: 0; }
+}
+@keyframes hero-live-glass-breathe {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.54; }
+}
+@keyframes hero-live-mote-float {
+  0% { transform: translate(0px, 6px) scale(0.6); opacity: 0; }
+  25% { opacity: 0.78; }
+  75% { opacity: 0.55; }
+  100% { transform: translate(6px, -28px) scale(1.05); opacity: 0; }
+}
+@keyframes hero-live-confetti-fall {
+  0% { transform: translate(0px, -18px) rotate(-18deg) scaleY(1); opacity: 0; }
+  14% { opacity: 0.88; }
+  45% { transform: translate(8px, 34px) rotate(22deg) scaleY(0.55); opacity: 0.82; }
+  78% { transform: translate(-5px, 78px) rotate(-12deg) scaleY(0.95); opacity: 0.65; }
+  100% { transform: translate(4px, 112px) rotate(26deg) scaleY(0.5); opacity: 0; }
+}
+@keyframes hero-live-pill-sweep {
+  0%, 62% { transform: translateX(-110px); opacity: 0; }
+  72% { opacity: 0.68; }
+  92% { opacity: 0.48; }
+  100% { transform: translateX(270px); opacity: 0; }
+}
+
+.hero-live-flow-fast { animation: hero-live-flow 0.92s linear infinite; }
+.hero-live-flow-med { animation: hero-live-flow 1.3s linear infinite; }
+.hero-live-flow-slow { animation: hero-live-flow 1.75s linear infinite; }
+.hero-live-ripple-out { animation: hero-live-ripple-out 1.35s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-crown-pulse { animation: hero-live-crown-pulse 1.05s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 70%; }
+.hero-live-drop-l { animation: hero-live-drop-l 1.3s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-drop-r { animation: hero-live-drop-r 1.45s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-drop-up { animation: hero-live-drop-up 1.2s ease-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-bubble-rise { animation: hero-live-bubble-rise 3.1s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-bubble-short { animation: hero-live-bubble-short 2.7s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-star { animation: hero-live-star-twinkle 2.8s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-cloud-a { animation: hero-live-cloud-a 10s ease-in-out infinite; }
+.hero-live-cloud-b { animation: hero-live-cloud-b 12.5s ease-in-out infinite; }
+.hero-live-cloud-top { animation: hero-live-cloud-top 14s ease-in-out infinite; }
+.hero-live-shelf-sweep { animation: hero-live-shelf-sweep 5.8s ease-in-out infinite; }
+.hero-live-pill-sweep { animation: hero-live-pill-sweep 5.4s ease-in-out infinite; }
+.hero-live-glass-breathe { animation: hero-live-glass-breathe 3.8s ease-in-out infinite; }
+.hero-live-mote { animation: hero-live-mote-float 5.2s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+.hero-live-confetti { animation: hero-live-confetti-fall 6.8s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 50%; }
+@keyframes hint-halo-pulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.82; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+.anim-hint-halo { animation: hint-halo-pulse 1.5s ease-in-out infinite; }
+@keyframes hint-float {
+  0%, 100% { transform: translateY(-8px); }
+  50% { transform: translateY(-13px); }
+}
+.anim-hint-float { animation: hint-float 1.7s ease-in-out infinite; }
+@keyframes hint-tap-hand {
+  0%, 100% { transform: translate(0px, 0px) scale(1); }
+  45% { transform: translate(-3.5px, -3.5px) scale(0.92); }
+  65% { transform: translate(-1px, -1px) scale(0.97); }
+}
+.anim-hint-tap-hand { animation: hint-tap-hand 1.05s ease-in-out infinite; }
+@keyframes hint-chevron-bounce {
+  0%, 100% { transform: translateY(-3px); }
+  50% { transform: translateY(3.5px); }
+}
+.anim-hint-chevron { animation: hint-chevron-bounce 0.95s ease-in-out infinite; }
+@keyframes hint-aura-breathe {
+  0%, 100% { transform: scale(0.96); opacity: 0.84; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+.anim-hint-aura { animation: hint-aura-breathe 2.1s ease-in-out infinite; }
 
 .win-flash {
   background: radial-gradient(
@@ -595,6 +774,53 @@ button:focus-visible,
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
 }
 
+/* Uniform Gameplay Bottom Action Dock */
+.dock-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px 12px;
+  width: 100%;
+}
+.dock-btn-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 68px;
+  flex-shrink: 0;
+}
+.dock-btn-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+.dock-btn-label {
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.dock-btn-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 10;
+  display: flex;
+  height: 18px;
+  min-width: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
 .wordmark {
   color: #fdf3f7;
   text-shadow:
@@ -641,6 +867,53 @@ button:focus-visible,
   animation: boss-banner-in 3.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes deadend-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 0 2px rgba(255, 224, 112, 0.92),
+      0 0 14px 2px rgba(255, 210, 63, 0.52);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow:
+      0 0 0 3px rgba(255, 238, 160, 1),
+      0 0 22px 5px rgba(255, 210, 63, 0.78);
+  }
+}
+
+.deadend-btn-pulse {
+  animation: deadend-pulse 1.55s ease-in-out infinite;
+}
+
+@keyframes flow-callout {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.84);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.05);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1);
+  }
+  76% {
+    opacity: 1;
+    transform: translateY(-14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.96);
+  }
+}
+
+.anim-flow-callout {
+  animation: flow-callout 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Reduced motion / photosensitivity protection (OS setting OR in-game toggle) */
 .reduced-motion .storm-flash,
 .reduced-motion .anim-bob,
@@ -662,7 +935,28 @@ button:focus-visible,
 .reduced-motion .scene-bubble,
 .reduced-motion .flora-sway,
 .reduced-motion .water-glint,
-.reduced-motion .boot-aura {
+.reduced-motion .boot-aura,
+.reduced-motion .hero-live-flow-fast,
+.reduced-motion .hero-live-flow-med,
+.reduced-motion .hero-live-flow-slow,
+.reduced-motion .hero-live-ripple-out,
+.reduced-motion .hero-live-crown-pulse,
+.reduced-motion .hero-live-drop-l,
+.reduced-motion .hero-live-drop-r,
+.reduced-motion .hero-live-drop-up,
+.reduced-motion .hero-live-bubble-rise,
+.reduced-motion .hero-live-bubble-short,
+.reduced-motion .hero-live-star,
+.reduced-motion .hero-live-cloud-a,
+.reduced-motion .hero-live-cloud-b,
+.reduced-motion .hero-live-cloud-top,
+.reduced-motion .hero-live-shelf-sweep,
+.reduced-motion .hero-live-pill-sweep,
+.reduced-motion .hero-live-glass-breathe,
+.reduced-motion .hero-live-mote,
+.reduced-motion .hero-live-confetti,
+.reduced-motion .deadend-btn-pulse,
+.reduced-motion .anim-flow-callout {
   animation: none !important;
 }
 
@@ -691,7 +985,28 @@ button:focus-visible,
   .scene-bubble,
   .flora-sway,
   .water-glint,
-  .boot-aura {
+  .boot-aura,
+  .hero-live-flow-fast,
+  .hero-live-flow-med,
+  .hero-live-flow-slow,
+  .hero-live-ripple-out,
+  .hero-live-crown-pulse,
+  .hero-live-drop-l,
+  .hero-live-drop-r,
+  .hero-live-drop-up,
+  .hero-live-bubble-rise,
+  .hero-live-bubble-short,
+  .hero-live-star,
+  .hero-live-cloud-a,
+  .hero-live-cloud-b,
+  .hero-live-cloud-top,
+  .hero-live-shelf-sweep,
+  .hero-live-pill-sweep,
+  .hero-live-glass-breathe,
+  .hero-live-mote,
+  .hero-live-confetti,
+  .deadend-btn-pulse,
+  .anim-flow-callout {
     animation: none !important;
   }
 }
